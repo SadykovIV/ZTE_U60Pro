@@ -1,3 +1,4 @@
+using Renci.SshNet;
 using ZteImeiStudio.Windows.Research;
 namespace ZteImeiStudio.Transport;
 
@@ -11,27 +12,35 @@ public sealed partial class SshTransport
             throw new ArgumentException("Invalid research command limits.");
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromSeconds(seconds));
         var trustRejected=false;
-        using var client=CreateClient(()=>trustRejected=true);
-        try { await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false); }
-        catch(Exception error) when(trustRejected) { throw new SshTrustException("SSH host key mismatch; research stopped.",error); }
-        catch(OperationCanceledException) { return new(ct.IsCancellationRequested?"cancelled":"timeout",null,"","SSH connection did not finish."); }
-        using var remote=client.CreateCommand(command); remote.CommandTimeout=Timeout.InfiniteTimeSpan;
+        SshClient? client=null;
+        for(var attempt=0;;attempt++)
+        {
+            client?.Dispose();
+            client=CreateClient(()=>trustRejected=true);
+            try { await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false); break; }
+            catch(Exception error) when(trustRejected) { client.Dispose(); throw new SshTrustException("SSH host key mismatch; research stopped.",error); }
+            catch(OperationCanceledException) { client.Dispose(); return new(ct.IsCancellationRequested?"cancelled":"timeout",null,"","SSH connection did not finish."); }
+            catch(Exception error) when(attempt<2&&IsRetryableConnect(error)) { await Task.Delay(1000*(attempt+1),lifetime.Token).ConfigureAwait(false); }
+        }
+        using var remote=client!.CreateCommand(command); remote.CommandTimeout=Timeout.InfiniteTimeSpan;
         var task=remote.ExecuteAsync(CancellationToken.None);
         var capture=new ResearchCapture(maxBytes);
         var stdout=capture.ReadAsync(remote.OutputStream,lifetime.Token);
         var stderr=capture.ReadAsync(remote.ExtendedOutputStream,lifetime.Token);
         var status="success"; int? code=null;
         try { await task.WaitAsync(lifetime.Token).ConfigureAwait(false); code=remote.ExitStatus; }
-        catch(OperationCanceledException) { status=ct.IsCancellationRequested?"cancelled":"timeout"; Observe(task); TryDisconnect(client); }
-        catch { Observe(task); TryDisconnect(client); throw; }
+        catch(OperationCanceledException) { status=ct.IsCancellationRequested?"cancelled":"timeout"; Observe(task); if (client is not null) TryDisconnect(client); client?.Dispose(); }
+        catch { Observe(task); if (client is not null) TryDisconnect(client); client?.Dispose(); throw; }
         var output=await stdout.ConfigureAwait(false); var errorOutput=await stderr.ConfigureAwait(false);
         if(capture.Incomplete || lifetime.IsCancellationRequested)
         {
             status=ct.IsCancellationRequested?"cancelled":lifetime.IsCancellationRequested?"timeout":"failed";
             errorOutput=(errorOutput.Text+"\nIncomplete capture: "+capture.Failure,errorOutput.Tail);
-            TryDisconnect(client);
+            if (client is not null) TryDisconnect(client);
         }
         if(status=="success")status=capture.Truncated?"truncated":code==0?"success":"failed";
-        return new(status,code,output.Text,errorOutput.Text,capture.Truncated,ConnectionEstablished:true);
+        var response=new ResearchCommandResult(status,code,output.Text,errorOutput.Text,capture.Truncated,ConnectionEstablished:true);
+        client?.Dispose();
+        return response;
     }
 }

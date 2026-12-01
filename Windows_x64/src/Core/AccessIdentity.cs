@@ -80,8 +80,16 @@ internal sealed record SshReadProof(string? Uid,string? System,string? Architect
     internal static async Task<SshReadProof> ReadSessionAsync(IRemoteShell shell,CancellationToken ct)
     {
         var result=await shell.RunAsync(SessionCommand,timeout:TimeSpan.FromSeconds(10),ct:ct);
-        if(!result.Success)throw new InvalidDataException("Не удалось проверить сеанс SSH.");
+        if(!result.Success)throw new InvalidDataException("Не удалось проверить сеанс SSH."+ResultDetail(result));
         return Parse(result.Stdout);
+    }
+    // Diagnostics for transport-level failures: exit code and bounded output previews.
+    private static string ResultDetail(RemoteResult result)=> " exit="+result.ExitCode+" out="+Preview(result.Stdout)+" err="+Preview(result.Stderr);
+    private static string Preview(byte[] bytes)
+    {
+        var text=Encoding.UTF8.GetString(bytes);
+        text=text.Length<=240?text:text[..240]+"...";
+        return "["+text.Replace("\r","\\r").Replace("\n","\\n")+"]";
     }
     internal const string Command = """
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
@@ -123,7 +131,7 @@ internal sealed record SshReadProof(string? Uid,string? System,string? Architect
     internal static async Task<SshReadProof> ReadAsync(IRemoteShell shell,CancellationToken ct)
     {
         var result=await shell.RunAsync(Command,timeout:TimeSpan.FromSeconds(15),ct:ct);
-        if(!result.Success)throw new InvalidDataException("Не удалось проверить сеанс SSH.");
+        if(!result.Success)throw new InvalidDataException("Не удалось проверить сеанс SSH."+ResultDetail(result));
         return Parse(result.Stdout);
     }
 }
