@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Renci.SshNet;
+using Renci.SshNet.Common;
 
 namespace ZteImeiStudio.Transport;
 
@@ -74,12 +75,26 @@ public sealed partial class SshTransport : IRemoteShell
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(EffectiveTimeout(timeout));
         var trustRejected = false;
-        using var client = CreateClient(() => trustRejected = true);
+        SshClient? client = null;
         Task? execution = null;
         try
         {
-            await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
-            using var remote = client.CreateCommand(command);
+            for (var attempt = 0; ; attempt++)
+            {
+                client?.Dispose();
+                client = CreateClient(() => trustRejected = true);
+                try
+                {
+                    await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception error) when (attempt < 2 && !trustRejected && IsRetryableConnect(error))
+                {
+                    // Connect-only retry: nothing was executed on the device yet.
+                    await Task.Delay(1000 * (attempt + 1), lifetime.Token).ConfigureAwait(false);
+                }
+            }
+            using var remote = client!.CreateCommand(command);
             // SSH.NET 2024.x/2025.x has had timer/cancellation races in
             // SshCommand. The outer deadline closes the connection instead.
             remote.CommandTimeout = Timeout.InfiniteTimeSpan;
@@ -98,21 +113,22 @@ public sealed partial class SshTransport : IRemoteShell
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             Observe(execution);
-            TryDisconnect(client);
+            if (client is not null) TryDisconnect(client);
             throw new TimeoutException("Истекло время ожидания SSH. Состояние операции необходимо проверить перед повтором.");
         }
         catch (Exception error) when (trustRejected)
         {
             Observe(execution);
-            TryDisconnect(client);
+            if (client is not null) TryDisconnect(client);
             throw new SshTrustException("Ключ сервера SSH не совпадает с закреплённым ключом. Подключение остановлено.", error);
         }
         catch
         {
             Observe(execution);
-            TryDisconnect(client);
+            if (client is not null) TryDisconnect(client);
             throw;
         }
+        finally { client?.Dispose(); }
     }
 
     public async Task UploadAsync(string remotePath, byte[] data,
@@ -152,13 +168,26 @@ public sealed partial class SshTransport : IRemoteShell
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(timeout);
         var trustRejected = false;
-        using var client = CreateClient(() => trustRejected = true);
+        SshClient? client = null;
         Task? execution = null;
         Task? sending = null;
         try
         {
-            await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
-            using var remote = client.CreateCommand(command);
+            for (var attempt = 0; ; attempt++)
+            {
+                client?.Dispose();
+                client = CreateClient(() => trustRejected = true);
+                try
+                {
+                    await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception error) when (attempt < 2 && !trustRejected && IsRetryableConnect(error))
+                {
+                    await Task.Delay(1000 * (attempt + 1), lifetime.Token).ConfigureAwait(false);
+                }
+            }
+            using var remote = client!.CreateCommand(command);
             remote.CommandTimeout = Timeout.InfiniteTimeSpan;
             execution = remote.ExecuteAsync(CancellationToken.None);
             var stderr = ReadBoundedAsync(remote.ExtendedOutputStream, 1024 * 1024, lifetime.Token);
@@ -192,15 +221,16 @@ public sealed partial class SshTransport : IRemoteShell
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            Observe(execution); Observe(sending); TryDisconnect(client);
+            Observe(execution); Observe(sending); if (client is not null) TryDisconnect(client);
             throw new TimeoutException("Истекло время передачи резервной копии. Неполный файл будет удалён.");
         }
         catch (Exception error) when (trustRejected)
         {
-            Observe(execution); Observe(sending); TryDisconnect(client);
+            Observe(execution); Observe(sending); if (client is not null) TryDisconnect(client);
             throw new SshTrustException("Ключ сервера SSH не совпадает с закреплённым ключом.", error);
         }
-        catch { Observe(execution); Observe(sending); TryDisconnect(client); throw; }
+        catch { Observe(execution); Observe(sending); if (client is not null) TryDisconnect(client); throw; }
+        finally { client?.Dispose(); }
     }
 
     internal static async Task WriteInputAsync(Stream input, byte[]? data, CancellationToken ct)
@@ -350,6 +380,9 @@ public sealed partial class SshTransport : IRemoteShell
     }
 
     private static string ShellQuote(string text) => "'" + text.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    private static bool IsRetryableConnect(Exception error) =>
+        error is SshOperationTimeoutException or SshConnectionException or SocketException;
 
     private static void Observe(Task? task)
     {

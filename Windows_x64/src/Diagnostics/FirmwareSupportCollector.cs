@@ -87,6 +87,9 @@ internal static class FirmwareSupportCollector
     private static readonly UTF8Encoding Utf8 = new(false,true);
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
     internal delegate Task<RemoteFileResult> StreamFile(string command, string path, long maximum, TimeSpan timeout, CancellationToken ct, byte[] input);
+    // Observability hook: receives the failing phase and the original error text,
+    // because callers only ever see the fixed Failed message.
+    internal static Action<string>? FailureTrace;
     internal const string Failed = "Не удалось проверить данные для адаптации прошивки. Итоговый ZIP не создан; модем не изменён.";
 
     internal static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -214,16 +217,20 @@ internal static class FirmwareSupportCollector
 
     private static void ValidateResearch(ResearchReport report,SshReadProof before)
     {
-        Require(report.Channel=="SSH" && report.Outcome is "complete" or "partial" or "time_limit");
+        // Specific messages reach FailureTrace only; callers still see Failed.
+        if(report.Channel!="SSH" || report.Outcome is not ("complete" or "partial" or "time_limit"))
+            throw new InvalidDataException("research validation: channel="+report.Channel+" outcome="+report.Outcome);
         var attempt=report.Probes.SingleOrDefault(p=>p.Id=="ssh-attempt");
-        Require(attempt is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0});
+        if(attempt is not {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0})
+            throw new InvalidDataException("research validation: ssh-attempt status="+(attempt?.Status??"missing")+" exit="+(attempt?.ExitCode?.ToString(CultureInfo.InvariantCulture)??"null")+" truncated="+(attempt?.Truncated.ToString()??"null"));
         var fingerprint=report.Probes.SingleOrDefault(p=>p.Id=="fingerprint");
         foreach(var (key,value) in new[]{("cid_sha256",before.Cid),("boot_sha256",before.BootId)})
-            if(value is not null)Require(fingerprint is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0} && fingerprint.Facts.GetValueOrDefault(key)==FirmwareResearchEngine.HashSavedCid(value));
+            if(value is not null && (fingerprint is not {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0} || fingerprint.Facts.GetValueOrDefault(key)!=FirmwareResearchEngine.HashSavedCid(value)))
+                throw new InvalidDataException("research validation: fingerprint "+key+" status="+(fingerprint?.Status??"missing")+" expected="+FirmwareResearchEngine.HashSavedCid(value)+" observed="+(fingerprint?.Facts.GetValueOrDefault(key)??"missing"));
         var identity=report.Probes.SingleOrDefault(p=>p.Id=="identity");
         foreach(var (key,value) in new[]{("uid",before.Uid),("operating_system",before.System),("architecture",before.Architecture)})
-            if(value is not null && identity is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0} && identity.Facts.TryGetValue(key,out var observed) && observed is not ("not-assessed" or "missing" or "unknown"))
-                Require(observed==value);
+            if(value is not null && identity is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0} && identity.Facts.TryGetValue(key,out var observed) && observed is not ("not-assessed" or "missing" or "unknown") && observed!=value)
+                throw new InvalidDataException("research validation: identity "+key+" expected="+value+" observed="+observed);
     }
 
     internal static async Task<FirmwareSupportResult> CollectAsync(IRemoteShell shell,SshReadProof selected,StreamFile stream,
@@ -237,17 +244,22 @@ internal static class FirmwareSupportCollector
         var token=ct;
         var stage=Path.Combine(workingDirectory,"capture-"+Guid.NewGuid().ToString("N"));PrivateDirectory(stage);
         string? partial=null;
+        var phase="session-proof";
         try
         {
             var before=await SshReadProof.ReadSessionAsync(shell,token);selected.Verify(before);
             var inspect="sh -s -- inspect "+VerifiedHash.ShellQuote(host);
+            // The inspect pass hashes every firmware file; the Mac collector allows 90 s.
             var firstTime=DateTimeOffset.UtcNow;
-            var first=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(45),token));
+            phase="inspect-before";
+            var first=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(90),token));
+            phase="passive-radio-before";
             var radioPayloads=new Dictionary<string,byte[]> { ["passive-before.txt"]=await PassiveRadio(shell,helper,token) };
             var captures=new Dictionary<string,string>(StringComparer.Ordinal);
             foreach(var item in first.Files.Where(x=>x.State=="present" && x.Bytes<=Inputs.Single(i=>i.Id==x.Id).Limit))
             {
                 token.ThrowIfCancellationRequested();
+                phase="stream "+item.Id;
                 var path=Path.Combine(stage,item.Id+".bin");
                 var command="sh -s -- file "+item.Id+" "+item.Bytes!.Value.ToString(CultureInfo.InvariantCulture)+" "+item.Sha256;
                 var result=await stream(command,path,item.Bytes.Value,TimeSpan.FromSeconds(180),token,helper);
@@ -258,22 +270,27 @@ internal static class FirmwareSupportCollector
                 captures.Add(item.Id,path);
             }
             verifySelection?.Invoke();
+            phase="research-survey";
             var research=collectResearch is null?null:await collectResearch(before,token);
             if(research is not null)ValidateResearch(research,before);
             token.ThrowIfCancellationRequested();verifySelection?.Invoke();
+            phase="native-radio";
             Dictionary<string,byte[]> nativeRadio;
             if(before.Architecture!="aarch64")nativeRadio=new(){["native-status.txt"]=Utf8.GetBytes("status=not_assessed reason=architecture_unsupported\n")};
             else if(collectRadio is not null)nativeRadio=await collectRadio(before.Uid=="0",token);
             else {Require(resources is not null);nativeRadio=await FirmwareRadioSupport.CollectAsync(resources!,shell,before.Uid=="0",token);}
             foreach(var (name,data) in nativeRadio){Require((name=="native-status.txt" || FirmwareRadioSupport.Probes.Any(p=>p.Name+".txt"==name)) && data.Length<=131072);radioPayloads.Add(name,data);}
+            phase="passive-radio-after";
             radioPayloads.Add("passive-after.txt",await PassiveRadio(shell,helper,token));
             token.ThrowIfCancellationRequested();verifySelection?.Invoke();
-            var last=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(45),token));
+            phase="inspect-after";
+            var last=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(90),token));
             var lastTime=DateTimeOffset.UtcNow;
             Require(first.Files.SequenceEqual(last.Files));
             foreach(var key in new[]{"uid","os","architecture","firmware","inner","openwrt_version","target"})
                 Require(first.Facts[key] == last.Facts[key]);
             // Runtime facts may change while collecting; both observations retain their timestamps.
+            phase="session-proof-after";
             var after=await SshReadProof.ReadSessionAsync(shell,token);before.Verify(after);selected.Verify(after);
             var filesComplete=Inputs.Where(x=>x.Required).All(x=>captures.ContainsKey(x.Id));
             var complete=filesComplete && research?.Outcome=="complete";
@@ -303,6 +320,7 @@ internal static class FirmwareSupportCollector
                 firstObservedAt=firstTime,lastObservedAt=lastTime,factsBefore=first.Facts,factsAfter=last.Facts,files=Inputs.Select(x=>new {id=x.Id,path=x.RemotePath,archivePath=x.ArchivePath,required=x.Required,observation=first.Files.Single(f=>f.Id==x.Id),captureStatus=captures.ContainsKey(x.Id)?"verified":first.Files.Single(f=>f.Id==x.Id).Bytes>x.Limit?"over_limit":"unavailable"}),payloads,
             },Json)));
             var directory=Path.GetDirectoryName(destination)!;PrivateDirectory(directory);
+            phase="zip";
             partial=Path.Combine(directory,".zte-firmware-support-"+Guid.NewGuid().ToString("N")+".partial");
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
@@ -329,8 +347,13 @@ internal static class FirmwareSupportCollector
             return new(destination,complete,captures.Count);
         }
         catch(OperationCanceledException) {throw;}
-        catch(Exception)
-        {throw new InvalidDataException(Failed);}
+        catch(Exception error)
+        {
+            var detail="phase="+phase+" "+error.GetType().Name+": "+error.Message;
+            if(error.InnerException is {} inner)detail+=" | inner "+inner.GetType().Name+": "+inner.Message;
+            FailureTrace?.Invoke(detail);
+            throw new InvalidDataException(Failed);
+        }
         finally {if(partial is not null&&File.Exists(partial))File.Delete(partial);if(Directory.Exists(stage))Directory.Delete(stage,true);}
     }
 }

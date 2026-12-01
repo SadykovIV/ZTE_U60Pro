@@ -33,6 +33,8 @@ public sealed partial class WindowsModemService
         var logs = await GetLogsAsync(ct);
         var version = typeof(WindowsModemService).Assembly.GetName().Version?.ToString()??"unknown";
         var activity = new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        // Route the collector's failing-phase reports into the application journal.
+        FirmwareSupportCollector.FailureTrace = message => Log("warning","CollectFirmwareAdaptation: "+message);
         try
         {
             DiagnosticsExporter.Export(_storage, activityZip, new("SSH",null,null,version),
@@ -56,18 +58,32 @@ public sealed partial class WindowsModemService
             async Task<ResearchReport> CollectResearch(SshReadProof proof,CancellationToken token)
             {
                 VerifySelection();
-                var captured = new AdaptationResearchShell(researchShell,VerifySelection);
+                var guardCommand = spec.Probes.Single(p=>p.Id=="fingerprint").Command;
+                var captured = new AdaptationResearchShell(researchShell,VerifySelection,guardCommand);
                 var engine = new FirmwareResearchEngine(spec,new AdaptationResearchFactory(captured),new ResearchRedactor(new[]{host,key,knownHosts,proof.Cid??"",proof.BootId??""}));
                 var report = await engine.CollectAsync("SSH",proof.Cid is null?null:FirmwareResearchEngine.HashSavedCid(proof.Cid),null,token,
                     boundBootHash:proof.BootId is null?null:FirmwareResearchEngine.HashSavedCid(proof.BootId),enforceTimeLimit:false);
                 token.ThrowIfCancellationRequested();VerifySelection();
-                if(captured.ConnectionLost)throw new InvalidDataException(FirmwareSupportCollector.Failed);
+                if(captured.ConnectionLost)
+                {
+                    // Name the probes that did not succeed; transport aborts often
+                    // surface as a probe status with the underlying error in Stderr.
+                    var failed=string.Join("; ",report.Probes.Where(p=>p.Status!="success").Take(8)
+                        .Select(p=>p.Id+"="+p.Status+(p.Stderr.Length>0?":"+PreviewText(p.Stderr):"")));
+                    throw new InvalidDataException("research transport lost a connection: "+(captured.LastError??"unknown")+" | probes: "+(failed.Length>0?failed:"none"));
+                }
                 return report;
             }
             VerifySelection();
             return await FirmwareSupportCollector.CollectAsync(shell,selected,stream,helper,host,destination,work,activity,version,ct,VerifySelection,CollectResearch,_diagnosticPrivacy,_resources,FirmwareSupportRadioProbe);
         }
-        finally { if(File.Exists(activityZip))File.Delete(activityZip); }
+        finally { FirmwareSupportCollector.FailureTrace=null; if(File.Exists(activityZip))File.Delete(activityZip); }
+    }
+
+    private static string PreviewText(string text)
+    {
+        text=text.Replace("\r","\\r").Replace("\n","\\n").Trim();
+        return text.Length<=160?text:text[..160]+"...";
     }
 
     // Uses the already captured, pinned SSH actor. The adapter cannot select ADB
@@ -80,21 +96,43 @@ public sealed partial class WindowsModemService
         public Task<ResearchCommandResult> ListAdbAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
         public Task<ResearchCommandResult> SingleUsbSerialAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
     }
-    private sealed class AdaptationResearchShell(IResearchShell shell,Action verifySelection):IResearchShell
+    private sealed class AdaptationResearchShell(IResearchShell shell,Action verifySelection,string guardCommand):IResearchShell
     {
         public string Channel=>"SSH";
         public bool ConnectionLost { get; private set; }
+        public string? LastError { get; private set; }
+        // The survey is read-only; one transport retry per probe tolerates a
+        // transient drop. A transport failure on the fingerprint guard stays
+        // fatal: binding continuity is the integrity anchor. A plain probe
+        // failure is recorded in the report as an explicit partial outcome,
+        // exactly like any other unavailable probe.
         public async Task<ResearchCommandResult> ExecuteAsync(string command,int seconds,int maxBytes,CancellationToken ct)
         {
-            try
+            var guard=command==guardCommand;
+            for(var attempt=0;;attempt++)
             {
-                verifySelection();
-                var reply=await shell.ExecuteAsync(command,seconds,maxBytes,ct);
-                verifySelection();
-                if(reply.Status=="failed" && reply.ExitCode is null || reply.Status=="timeout" && !reply.ConnectionEstablished)ConnectionLost=true;
-                return reply;
+                try
+                {
+                    verifySelection();
+                    var reply=await shell.ExecuteAsync(command,seconds,maxBytes,ct);
+                    verifySelection();
+                    if(reply.Status=="failed" && reply.ExitCode is null || reply.Status=="timeout" && !reply.ConnectionEstablished)
+                    {
+                        LastError="status="+reply.Status+" exit="+(reply.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture)??"null")+" established="+reply.ConnectionEstablished.ToString()+" stderr="+reply.Stderr.Trim();
+                        if(attempt==0&&!ct.IsCancellationRequested){await Task.Delay(250,ct).ConfigureAwait(false);continue;}
+                        if(guard)ConnectionLost=true;
+                    }
+                    return reply;
+                }
+                catch(OperationCanceledException){ConnectionLost=true;LastError="cancelled";throw;}
+                catch(Exception error)
+                {
+                    LastError=error.GetType().Name+": "+error.Message;
+                    if(attempt==0&&!ct.IsCancellationRequested){await Task.Delay(250,ct).ConfigureAwait(false);continue;}
+                    if(guard)ConnectionLost=true;
+                    throw;
+                }
             }
-            catch { ConnectionLost=true;throw; }
         }
     }
 }
