@@ -417,6 +417,10 @@ public sealed partial class WindowsModemService : IModemService
         var transport = new SshTransport(host,_port,KeyPath,KnownHostsPath);
         IRemoteShell ssh = SshFactory?.Invoke() ?? transport;
         var imei = new ImeiEngine(ssh,_storage,_resources,_skipFirmwareCheck);
+        // Route IMEI transaction milestones into the application journal.
+        // No colon after IMEI: the privacy filter treats "IMEI:" as a credential
+        // assignment and would redact the first word of every message.
+        ImeiEngine.PhaseTrace = message => Log("info","IMEI "+message);
         var identity = await SshReadProof.ReadSessionAsync(ssh,ct);
         identity.Verify(await SshReadProof.ReadSessionAsync(ssh,ct));
         _ssh = transport; _sshRead = ssh; _imei = imei; _features = new DeviceFeatureService(ssh,_resources,_storage,_skipFirmwareCheck);
