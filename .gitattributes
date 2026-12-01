@@ -1,3 +1,16 @@
+# Compiled sources must stay LF. C# raw string literals preserve source line
+# endings, and embedded shell/JSON snippets are sent to the modem verbatim; a
+# CRLF checkout would append CR to every command line (ash parse errors).
+*.cs text eol=lf
+*.csproj text eol=lf
+# Designated C sources are built into the hashed modem helpers; their
+# DeviceHelpers manifest pins the source hash, so they must survive checkout.
+*.c text eol=lf
+*.h text eol=lf
+# Hash-pinned resource payloads are compared byte-for-byte at build time and on
+# the device. A default Windows checkout (core.autocrlf=true) must not rewrite
+# them; -text keeps the committed bytes exactly as stored in the repository.
+**/Resources/** -text
 # Preserve upstream license text verbatim, including its original whitespace.
 *LICENSE* -whitespace
 *NOTICE* -whitespace
