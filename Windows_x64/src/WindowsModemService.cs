@@ -300,6 +300,7 @@ public sealed partial class WindowsModemService : IModemService
                 case ModemOperation.DeleteVpnProfile:
                 case ModemOperation.DeleteVpnProfiles:
                 case ModemOperation.SetVpnEnabled:
+                case ModemOperation.SetPresetLauncherVisible:
                     RequireSsh();
                     vpn = request.Operation switch
                     {
@@ -313,6 +314,7 @@ public sealed partial class WindowsModemService : IModemService
                         ModemOperation.RenameVpnProfile => await _features!.RenameVpnProfileAsync(Param(p,"vpn_profile_id"), Param(p,"vpn_profile_name"), cancellationToken),
                         ModemOperation.DeleteVpnProfile => await _features!.DeleteVpnProfileAsync(Param(p,"vpn_profile_id"), cancellationToken),
                         ModemOperation.DeleteVpnProfiles => await _features!.DeleteVpnProfilesAsync(Param(p,"vpn_profile_ids").Split(','), cancellationToken),
+                        ModemOperation.SetPresetLauncherVisible => await _features!.SetPresetLauncherVisibleAsync(Param(p,"preset_launcher_visible") == "true", cancellationToken),
                         _ => await _features!.SetVpnEnabledAsync(Param(p,"vpn_enabled") == "true", cancellationToken),
                     };
                     _snapshot = _snapshot with { Vpn = VpnSummary(vpn), VpnPage = VpnPage(vpn),
@@ -327,6 +329,7 @@ public sealed partial class WindowsModemService : IModemService
                         ModemOperation.RenameVpnProfile => "Название профиля VPN сохранено",
                         ModemOperation.DeleteVpnProfile => "Профиль VPN удалён",
                         ModemOperation.DeleteVpnProfiles => "Выбранные профили VPN удалены",
+                        ModemOperation.SetPresetLauncherVisible => "Группа «VPN пресеты» на экране модема обновлена",
                         _ => vpn.Enabled ? "Wi-Fi с VPN включён" : "Wi-Fi с VPN выключен",
                     };
                     break;
@@ -494,7 +497,7 @@ public sealed partial class WindowsModemService : IModemService
             status.HelperReady,
             status.Configured, status.Enabled,
             status.CoreRunning, status.Ssid, status.Profiles.Select(profile => profile.Name).ToArray(), active,
-            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State);
+            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State, status.PresetLauncherVisible);
     }
     private async Task<IReadOnlyList<ModemAppInfo>> ListApplicationsCoreAsync(CancellationToken ct)
     {

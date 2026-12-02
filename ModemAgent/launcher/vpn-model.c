@@ -91,6 +91,62 @@ int vpn_parse_status(struct snapshot *out, const char *json) {
         memcpy(next->profiles[i].id, id, 37);
         memcpy(next->profiles[i].name, name, strlen(name) + 1);
     }
+    cJSON *presets = get(data, "presets");
+    if (presets) {
+        if (!cJSON_IsArray(presets)) goto done;
+        int preset_count = cJSON_GetArraySize(presets);
+        if (preset_count < 0 || preset_count > MAX_PRESETS) goto done;
+        next->preset_count = preset_count;
+        for (int i = 0; i < preset_count; i++) {
+            cJSON *preset = cJSON_GetArrayItem(presets, i);
+            const char *id = cJSON_GetStringValue(get(preset, "id"));
+            const char *name = cJSON_GetStringValue(get(preset, "name"));
+            if (!cJSON_IsObject(preset) || !uuid(id) || !safe_text(name, 256, 0) ||
+                !cJSON_IsBool(get(preset, "active")) || !cJSON_IsBool(get(preset, "applied")))
+                goto done;
+            for (int j = 0; j < i; j++) if (!strcmp(next->presets[j].id, id)) goto done;
+            memcpy(next->presets[i].id, id, 37);
+            memcpy(next->presets[i].name, name, strlen(name) + 1);
+            next->presets[i].active = cJSON_IsTrue(get(preset, "active"));
+            next->presets[i].applied = cJSON_IsTrue(get(preset, "applied"));
+            cJSON *candidates = get(preset, "candidate_count");
+            if (!cJSON_IsNumber(candidates)) goto done;
+            char *number = cJSON_PrintUnformatted(candidates);
+            int valid = number != NULL && strlen(number) <= 4;
+            int count = valid ? atoi(number) : 0;
+            cJSON_free(number);
+            if (!valid || count < 0 || count > MAX_PROFILES) goto done;
+            next->presets[i].candidate_count = count;
+            cJSON *selected_name = get(preset, "selected_name");
+            if (selected_name) {
+                const char *value = cJSON_GetStringValue(selected_name);
+                if (!safe_text(value, 256, 1)) goto done;
+                memcpy(next->presets[i].selected_name, value, strlen(value) + 1);
+            }
+            cJSON *delay = get(preset, "delay_ms");
+            if (delay) {
+                char *raw = cJSON_PrintUnformatted(delay);
+                if (!raw) goto done;
+                if (strcmp(raw, "null")) {
+                    if (!cJSON_IsNumber(delay) || strlen(raw) > 6) { cJSON_free(raw); goto done; }
+                    int value = atoi(raw);
+                    if (value < 0 || value > 600000) { cJSON_free(raw); goto done; }
+                    next->presets[i].delay_ms = value;
+                    next->presets[i].delay_valid = 1;
+                }
+                cJSON_free(raw);
+            }
+        }
+    }
+    cJSON *active_preset = get(data, "active_preset");
+    if (active_preset) {
+        const char *value = cJSON_GetStringValue(active_preset);
+        if (!value || (value[0] && !uuid(value))) goto done;
+        memcpy(next->active_preset, value, strlen(value) + 1);
+    }
+    cJSON *preset_visible = get(data, "preset_launcher_visible");
+    if (preset_visible && !cJSON_IsBool(preset_visible)) goto done;
+    next->presets_visible = preset_visible ? cJSON_IsTrue(preset_visible) : 1;
     cJSON *subscriptions = get(data, "subscriptions");
     if (subscriptions) {
         if (!cJSON_IsArray(subscriptions)) goto done;
@@ -122,7 +178,11 @@ int vpn_parse_status(struct snapshot *out, const char *json) {
     out->ikev2_state = next->ikev2_state;
     out->count = next->count;
     out->subscription_count = next->subscription_count;
+    out->preset_count = next->preset_count;
+    out->presets_visible = next->presets_visible;
     memcpy(out->subscriptions,next->subscriptions,sizeof out->subscriptions);
+    memcpy(out->presets, next->presets, sizeof out->presets);
+    memcpy(out->active_preset, next->active_preset, sizeof out->active_preset);
     memcpy(out->profiles, next->profiles, sizeof out->profiles);
     memcpy(out->ssid, next->ssid, sizeof out->ssid);
     memcpy(out->ssid_2g, next->ssid_2g, sizeof out->ssid_2g);
@@ -253,6 +313,17 @@ static const struct error_text errors[] = {
     {"VPN_NO_ACTIVE_PROFILE", "Сначала выберите профиль VPN.", "Select a VPN profile first."},
     {"VPN_INVALID_PROFILE_ID", "Профиль не найден. Обновите список.", "Profile was not found. Refresh the list."},
     {"VPN_ACTIVE_PROFILE_DELETE", "Сначала переключите активный профиль.", "Switch the active profile before deleting it."},
+    {"VPN_PRESET_TOO_MANY", "Пресет выбирает больше 64 профилей. Сузьте фильтр.", "This preset matches more than 64 profiles. Narrow the filter."},
+    {"VPN_PRESET_EMPTY", "Пресет не выбирает ни одного профиля.", "This preset matches no profiles."},
+    {"VPN_PRESET_NOT_FOUND", "Пресет не найден. Обновите список.", "Preset not found. Refresh the list."},
+    {"VPN_PRESET_NOT_ACTIVE", "Этот пресет сейчас не активен.", "This preset is not active."},
+    {"VPN_PRESET_LIMIT", "Можно хранить до 32 пресетов.", "You can store up to 32 presets."},
+    {"VPN_PRESET_TEST_URL", "Нужен HTTPS-адрес проверки.", "Enter an HTTPS test URL."},
+    {"VPN_PRESET_INTERVAL", "Интервал проверки — от 1 до 60 минут.", "Use a check interval from 1 to 60 minutes."},
+    {"VPN_IKEV2_PRESET_UNSUPPORTED", "Профили IKEv2 нельзя включить в пресет.", "IKEv2 profiles cannot be used in a preset."},
+    {"VPN_PROBE_FAILED", "Не удалось проверить профиль.", "The profile could not be checked."},
+    {"VPN_DELETE_CONFIRMATION_REQUIRED", "Обновите компоненты VPN в программе.", "Update the VPN components in the desktop app."},
+    {"VPN_INVALID_RESPONSE", "Модем вернул некорректный ответ. Обновите состояние.", "The modem returned an invalid reply. Refresh the status."},
     {"VPN_PROFILE_EXISTS", "Такой профиль уже существует.", "This profile already exists."},
     {"VPN_PROFILE_LIMIT", "Достигнут предел числа профилей.", "The profile limit has been reached."},
     {"VPN_PROFILE_TOO_LARGE", "Профиль превышает допустимый размер.", "The profile is too large."},

@@ -88,6 +88,7 @@ test('shared profile list enables applying pending active updates and shows subs
       if (name === '../../ui/feedback') return { toast() {} }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_UNSUPPORTED_PROTOCOL: 'Unsupported protocol' } }
       return require(name)
@@ -176,6 +177,7 @@ for (const finalStatusFails of [false, true]) test(`update-all button preserves 
       if (name === '../../ui/feedback') return { toast() { assert.fail('A batch must show per-feed outcomes instead of an overall success toast') } }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_SUBSCRIPTION_FETCH: 'Could not download the subscription.' } }
       return require(name)
@@ -338,6 +340,7 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
       if (name === '../../ui/feedback') return { toast() {} }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: Form }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: {} }
       return require(name)
@@ -382,4 +385,56 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
   html = renderToStaticMarkup(render())
   assert.ok(html.includes('Disconnected'))
   assert.ok(!html.includes('Waiting for connection or push approval'))
+})
+
+test('preset matching mirrors the controller and excludes IKEv2', () => {
+  const { matchesPreset, presetCandidates, presetOrder, presetModeLabel } = loadModel()
+  const profiles = [
+    { id: 'a', name: 'CN-HK', protocol: 'vless' },
+    { id: 'b', name: 'CN backup', protocol: 'hysteria2' },
+    { id: 'c', name: 'IKE', protocol: 'ikev2' },
+    { id: 'd', name: 'US', protocol: 'vless' },
+  ]
+  assert.equal(matchesPreset(profiles[0], ['cn'], ['backup']), true)
+  assert.equal(matchesPreset(profiles[1], ['cn'], ['backup']), false)
+  assert.equal(matchesPreset(profiles[2], [], []), false)
+  assert.equal(matchesPreset(profiles[3], ['CN', 'us'], []), true)
+  assert.equal(matchesPreset(profiles[3], [], ['us']), false)
+  const result = presetCandidates(profiles, { include: ['cn'], exclude: ['backup'], order: [] })
+  assert.equal(result.total, 1)
+  assert.deepEqual([...result.ids], ['a'])
+  assert.equal(result.tooMany, false)
+  const ordered = presetCandidates([
+    { id: 'b', name: 'Alpha', protocol: 'vless' },
+    { id: 'a', name: 'Beta', protocol: 'vless' },
+  ], { include: [], exclude: [], order: ['b'] })
+  assert.deepEqual([...ordered.ids], ['b', 'a'])
+  assert.deepEqual([...presetOrder(['b'], ordered.profiles)], ['b', 'a'])
+  assert.equal(presetModeLabel('fastest'), 'Fastest')
+})
+
+test('preset candidates cap at 64 but report the full match count', () => {
+  const { presetCandidates } = loadModel()
+  const profiles = Array.from({ length: 70 }, (_, index) => ({ id: String(index), name: `Node ${String(index).padStart(2, '0')}`, protocol: 'vless' }))
+  const result = presetCandidates(profiles, { include: [], exclude: [], order: [] })
+  assert.equal(result.ids.length, 64)
+  assert.equal(result.total, 70)
+  assert.equal(result.tooMany, true)
+})
+
+test('flag detection maps countries for the filter chips', () => {
+  const { flagOf, countryName, countryCode, stripFlag, countryOptions } = loadModel()
+  assert.equal(flagOf('🇭🇰 CN-HK-01'), '🇭🇰')
+  assert.equal(flagOf('plain node'), undefined)
+  assert.equal(countryName('🇫🇷'), 'Франция')
+  assert.equal(countryName('🇫🇷', 'en'), 'France')
+  assert.equal(countryCode('🇫🇷'), 'FR')
+  assert.equal(stripFlag('🇭🇰 CN-HK-01'), 'CN-HK-01')
+  const options = countryOptions([
+    { id: '1', name: '🇺🇸 US-LA', protocol: 'vless', transport: 'tcp', warnings: [], active: false },
+    { id: '2', name: '🇫🇷 FR-PAR', protocol: 'vless', transport: 'tcp', warnings: [], active: false },
+    { id: '3', name: '🇫🇷 FR-LYO', protocol: 'hysteria2', transport: 'udp', warnings: [], active: false },
+  ])
+  assert.deepEqual([...options.map(option => option.flag)].sort(), ['🇫🇷', '🇺🇸'])
+  assert.deepEqual([...options.map(option => option.code)].sort(), ['FR', 'US'])
 })

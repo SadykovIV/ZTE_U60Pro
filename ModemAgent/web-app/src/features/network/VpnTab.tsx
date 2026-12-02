@@ -6,13 +6,9 @@ import { Card } from '../../ui/primitives'
 import { confirm, toast } from '../../ui/feedback'
 import { VpnProfileDetails, type ProfileDetails } from './VpnProfileDetails'
 import { Ikev2ProfileForm } from './Ikev2ProfileForm'
+import { VpnPresets } from './VpnPresets'
 import { vpnErrors } from '../../locales/ru-vpn'
-import { IKEV2_DNS_HINT, IKEV2_ROUTING, activationConfirmed, deletionConfirmed, profileImport, protocolLabel, updateSubscriptionsSequentially, warningText, type ImportSummary, type SubscriptionUpdate } from './vpnModel'
-
-type Profile = { id: string; name: string; transport: string; warnings: string[]; active: boolean; protocol?: string; subscription_id?: string; update_available?: boolean; removed_from_subscription?: boolean }
-type Subscription = { id: string; name: string; host: string; updated_at: string | number; profile_count: number }
-type Status = { schema_version: number; installed: boolean; profile_deletion_supported?: boolean; enabled?: boolean; core_running?: boolean; ikev2_connected?: boolean; ikev2_state?: 'waiting' | 'connected' | 'disconnected';
-  configured?: boolean; network_ok?: boolean; ssid?: string; active_profile?: string; recovery_pending?: boolean; screen?: { installed?: boolean; integrated?: boolean; active: boolean; ready: boolean; last_error?: string }; profiles: Profile[]; subscriptions?: Subscription[]; last_import?: ImportSummary }
+import { IKEV2_DNS_HINT, IKEV2_ROUTING, activationConfirmed, deletionConfirmed, matchesPreset, profileImport, protocolLabel, updateSubscriptionsSequentially, warningText, type ImportSummary, type Status, type Subscription, type SubscriptionUpdate } from './vpnModel'
 
 export default function VpnTab() {
   useI18n()
@@ -32,6 +28,8 @@ export default function VpnTab() {
   const [updatingSubscriptions, setUpdatingSubscriptions] = useState(0)
   const [importKind, setImportKind] = useState<'standard' | 'ikev2'>('standard')
   const [ikev2Editing, setIkev2Editing] = useState<ProfileDetails['profile'] | undefined>(undefined)
+  const [profileSearch, setProfileSearch] = useState('')
+  const [presetOnly, setPresetOnly] = useState(false)
   const generation = useRef(0)
   const changing = useRef(false)
   const ikev2State = status?.ikev2_state ?? (status?.ikev2_connected ? 'connected' : 'disconnected')
@@ -83,6 +81,9 @@ export default function VpnTab() {
       } else {
         if (value.schema_version !== 1 || !Array.isArray(value.profiles)) throw new Error('Invalid VPN status')
         acceptStatus(value)
+        if (body.action === 'preset_activate' && value.active_preset !== body.id) { setError('The modem did not confirm preset activation. Refresh status before retrying.'); return false }
+        if (body.action === 'preset_delete' && value.presets?.some(preset => preset.id === body.id)) { setError('The modem did not confirm preset deletion. Refresh status before retrying.'); return false }
+        if (body.action === 'preset_save' && !value.presets?.some(preset => preset.name === body.name)) { setError('The modem did not confirm the preset. Refresh status before retrying.'); return false }
         if ((body.action === 'delete_profiles' || body.action === 'subscription_delete') && (!status ||
           !deletionConfirmed(status, value, (body.ids ?? []) as string[], body.action === 'subscription_delete' ? String(body.id) : undefined))) {
           setError('The modem did not confirm deletion. Refresh VPN status.'); return false
@@ -98,6 +99,7 @@ export default function VpnTab() {
       if (body.action === 'subscription_import') { setSubscriptionUrl(''); setSubscriptionName('') }
       if (body.action === 'import' || body.action === 'import_config') { setUri(''); setName(''); toast(t('VPN profile checked and saved')) }
       else if (body.action === 'screen_open' || body.action === 'screen_close') toast(t('Page selected. Wake and unlock the modem display.'))
+      else if (body.action === 'preset_ping') toast(t('Preset ping finished'))
       else toast(t('VPN settings saved'))
       return true
     } catch (e) { showError(e); return false }
@@ -146,6 +148,16 @@ export default function VpnTab() {
     } catch (e) { showError(e) }
     finally { changing.current = false; setBusy(false) }
   }
+  const activePreset = status?.presets?.find(preset => preset.active)
+  const search = profileSearch.trim().toLowerCase()
+  const visibleProfiles = (status?.profiles ?? []).filter(profile => {
+    if (search && !profile.name.toLowerCase().includes(search) && !(profile.protocol ?? 'vless').toLowerCase().includes(search)) return false
+    if (presetOnly && activePreset && !matchesPreset(profile, activePreset.include, activePreset.exclude)) return false
+    return true
+  })
+  const visibleIds = new Set(visibleProfiles.map(profile => profile.id))
+  const allVisibleMarked = visibleProfiles.length > 0 && visibleProfiles.every(profile => marked.has(profile.id))
+
   return <div className="space-y-4">
     <Card title={t('VPN settings')}>
       <div className="flex items-start justify-between gap-3">
@@ -174,15 +186,29 @@ export default function VpnTab() {
           </div>
         </div>
       </Card>
+      <VpnPresets status={status} busy={busy} change={change} />
       <Card title={t('Profiles on the modem')}>
         {!status.profiles.length && <p className="text-[13px] text-ink2">{t('Import your first VPN profile to begin.')}</p>}
         {!status.profile_deletion_supported && <p className="text-xs text-ink2">{t('Update VPN components in the desktop app to delete groups of profiles or subscriptions.')}</p>}
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <Field label={t('Search profiles')}>
+              <Input value={profileSearch} placeholder={t('Name or protocol')} disabled={busy} onChange={event => setProfileSearch(event.target.value)} />
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 pb-2 text-xs text-ink2">
+            <input type="checkbox" checked={presetOnly} disabled={busy || !activePreset} onChange={event => setPresetOnly(event.target.checked)} />
+            {t('Only active preset')}
+          </label>
+          <p className="pb-2 text-xs text-ink2">{t('Shown: {shown} of {total}', { shown: visibleProfiles.length, total: status.profiles.length })}</p>
+        </div>
         {status.profile_deletion_supported && status.profiles.length > 0 && <div className="mb-3 flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => setMarked(marked.size === status.profiles.length ? new Set() : new Set(status.profiles.map(p => p.id)))}>{t(marked.size === status.profiles.length ? 'Clear selection' : 'Select all')}</Button>
+          <Button disabled={busy} onClick={() => setMarked(allVisibleMarked ? new Set([...marked].filter(id => !visibleIds.has(id))) : new Set([...marked, ...visibleIds]))}>{t(allVisibleMarked ? 'Clear selection' : 'Select all shown')}</Button>
           <Button disabled={busy || !marked.size} onClick={() => void confirmDeletion([...marked])}>{t('Delete selected')} ({marked.size})</Button>
         </div>}
+        {!visibleProfiles.length && status.profiles.length > 0 && <p className="mb-3 text-[13px] text-ink2">{t('No profiles match the filter.')}</p>}
         <div className="divide-y divide-line/10">
-          {status.profiles.map(profile => <div key={profile.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+          {visibleProfiles.map(profile => <div key={profile.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             {status.profile_deletion_supported && <input type="checkbox" aria-label={profile.name} checked={marked.has(profile.id)} disabled={busy} onChange={e => {
               const checked = e.currentTarget.checked
               setMarked(current => {
@@ -199,7 +225,7 @@ export default function VpnTab() {
               {profile.removed_from_subscription && <p className="mt-1 text-xs text-ink2">{t('This profile was removed from the subscription. Your active connection is preserved.')}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy} onClick={() => void showDetails(profile.id)}>{t('Profile details')}</Button>
+              <Button disabled={busy} onClick={() => details?.profile.id === profile.id ? setDetails(null) : void showDetails(profile.id)}>{t('Profile details')}</Button>
               {profile.protocol === 'ikev2' && <Button disabled={busy} onClick={() => void showDetails(profile.id, true)}>{t('Edit IKEv2 profile')}</Button>}
               <Button disabled={busy} onClick={() => { setEditing(profile.id); setEditedName(profile.name) }}>{t('Rename')}</Button>
               <Button disabled={busy || (status.enabled && profile.active && !profile.update_available && (profile.protocol !== 'ikev2' || ikev2State !== 'disconnected'))} onClick={() => void change({ action: 'activate', id: profile.id })}>{t(profile.update_available ? 'Apply update' : profile.protocol === 'ikev2' ? 'Connect' : 'Activate')}</Button>

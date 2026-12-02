@@ -162,6 +162,12 @@ fn public_action(action: &str) -> bool {
         "screen_open",
         "screen_close",
         "set_enabled",
+        "preset_save",
+        "preset_delete",
+        "preset_activate",
+        "preset_deactivate",
+        "preset_ping",
+        "preset_launcher",
         "configure_wifi",
         "recover",
     ]
@@ -177,6 +183,9 @@ mod tests {
         assert_eq!(request(br#"{"action":"subscription_delete","id":"old-client"}"#).1["code"],
             "VPN_DELETE_CONFIRMATION_REQUIRED");
         assert!(public_action("save_ikev2"));
+        assert!(public_action("preset_ping"));
+        assert!(public_action("preset_launcher"));
+        assert!(!public_action("preset_select"));
         assert!(!public_action("ipsec"));
         assert!(!public_action("shell"));
         assert!(public_error_code("VPN_IKEV2_INVALID_CERTIFICATE"));

@@ -4,9 +4,11 @@
 /* Keep every LVGL coordinate inside its signed 16-bit range, even when a
  * catalog contains 1024 profiles. Normal lists use one continuous viewport. */
 enum {
- VPN_VIEWPORT_Y=80, VPN_VIEWPORT_HEIGHT=342, VPN_STATUS_HINT_HEIGHT=22,
+ VPN_VIEWPORT_Y=52, VPN_VIEWPORT_HEIGHT=370, VPN_STATUS_HINT_HEIGHT=22,
+ VPN_SECTION_HEADING_HEIGHT=20,
  VPN_LIST_ROWS=128, VPN_PROFILE_HEIGHT=60, VPN_PROFILE_STEP=68,
- VPN_LIST_MORE_HEIGHT=40, VPN_LIST_MORE_STEP=48, VPN_PROFILE_EVENT_BASE=1000
+ VPN_LIST_MORE_HEIGHT=40, VPN_LIST_MORE_STEP=48, VPN_PROFILE_EVENT_BASE=1000,
+ VPN_PRESET_EVENT_BASE=2000
 };
 struct vpn_list_window { int first,count,total; };
 static inline struct vpn_list_window vpn_list_window(int total,int first){

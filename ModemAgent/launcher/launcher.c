@@ -124,6 +124,9 @@ static void *mainform,*pages[3],*dots[5],*titles[3];
 static void *info_cards[INFO_MAX_SELECTED],*info_titles[INFO_MAX_SELECTED],*info_values[INFO_MAX_SELECTED],*info_status,*info_scroll;
 static struct info_layout rendered_layout;static int has_rendered_layout;
 static void *wifi_switch,*profile_heading,*profile_scroll,*status_hint;
+static void *preset_heading;
+static void *preset_cards[MAX_PRESETS],*preset_labels[MAX_PRESETS],*preset_pings[MAX_PRESETS],*preset_marks[MAX_PRESETS];
+static int preset_tiles_created;
 static void *profile_cards[VPN_LIST_ROWS],*profile_labels[VPN_LIST_ROWS],*profile_marks[VPN_LIST_ROWS];
 static void *profiles_above,*profiles_below,*profiles_above_label,*profiles_below_label,*notice,*confirm,*confirm_title,*confirm_name,*confirm_hint,*confirm_yes,*confirm_no;
 static char rendered_profile_ids[MAX_PROFILES][37];
@@ -133,7 +136,7 @@ static void *esim_scope,*esim_cards[3],*esim_labels[3],*esim_marks[3],*esim_prev
 static void *esim_confirm,*esim_confirm_title,*esim_confirm_name,*esim_confirm_hint,*esim_yes,*esim_no;
 static struct esim_snapshot esim_shown;static unsigned esim_generation=(unsigned)-1,esim_selected_generation;
 static int esim_offset;static char esim_selected_id[21],esim_selected_name[129];
-static void *allocs[160+3*VPN_LIST_ROWS],*timer;static int nalloc,current=1,offset,last_language=-1;
+static void *allocs[180+3*VPN_LIST_ROWS+4*MAX_PRESETS],*timer;static int nalloc,current=1,offset,last_language=-1;
 static struct snapshot shown;static unsigned last_generation=(unsigned)-1;
 static int pending_wifi=-1;
 static char selected_id[37],selected_name[257];
@@ -143,6 +146,12 @@ static void pos(void *o,int x,int y){F(0x537450,void,void*,int,int)(o,x,y);}
 static void size(void *o,int w,int h){F(0x5382b4,void,void*,int,int)(o,w,h);}
 static void flag(void *o,unsigned f,int on){F(on?0x42e3c0:0x42e4f4,void,void*,unsigned)(P(o,8),f);}
 static void color(void *o,int offset,int text){unsigned char *p=(void*)(uintptr_t)(abi->palette+offset);F(text?0x52f904:0x53793c,void,void*,int,int,int,int)(o,p[0],p[1],p[2],255);}
+static void text_rgb(void *o,int r,int g,int b){F(0x52f904,void,void*,int,int,int,int)(o,r,g,b,255);}
+static void ping_text(void *o,int ms){
+ if(ms<=100)text_rgb(o,74,197,122);
+ else if(ms<=250)text_rgb(o,232,184,72);
+ else text_rgb(o,238,100,92);
+}
 static void *objmem(size_t n){void *p=calloc(1,n);if(!p||nalloc>=(int)(sizeof allocs/sizeof allocs[0]))_exit(70);allocs[nalloc++]=p;return p;}
 static void text(void *o,const char *s){struct{const char *p;size_t n;size_t cap;size_t pad;}str={s,strlen(s),strlen(s),0};F(0x52fa80,void,void*,void*,int)(o,&str,0);}
 static void *label(void *p,int x,int y,int w,int h,int font,const char *s){
@@ -186,11 +195,24 @@ static void scroll_release(void *form){
  int target=old+(delta>24)-(delta< -24);goto_page(target,1);
 }
 static void render(void);
+static void ensure_preset_tiles(int count);
+static void *button(void *parent,int x,int y,int w,int h,int id,void **caption);
 /* The same SwitchButton used by TUSettingSwitchButton in the Wi-Fi menu. */
 static void wifi_changed(int enabled,void *unused){
  (void)unused;
  if(shown.valid&&!shown.busy&&backend_action(enabled,NULL))pending_wifi=!!enabled;
  backend_snapshot(&shown);render();
+}
+static void ensure_preset_tiles(int count){
+ if(count<0)count=0;if(count>MAX_PRESETS)count=MAX_PRESETS;
+ for(int i=preset_tiles_created;i<count;i++){
+  preset_cards[i]=button(profile_scroll,14,VPN_SECTION_HEADING_HEIGHT+i*VPN_PROFILE_STEP,292,VPN_PROFILE_HEIGHT,VPN_PRESET_EVENT_BASE+i,&preset_labels[i]);
+  pos(preset_labels[i],18,8);size(preset_labels[i],258,44);F(0x52fa04,void,void*,int)(preset_labels[i],17);F(0x52f73c,void,void*,int)(preset_labels[i],1);
+  preset_pings[i]=label(preset_cards[i],220,4,60,18,12,"");flag(preset_pings[i],HIDDEN,1);
+  preset_marks[i]=panel(preset_cards[i],0,8,5,44,0);color(preset_marks[i],100,0);
+  flag(preset_cards[i],HIDDEN,1);
+ }
+ if(count>preset_tiles_created)preset_tiles_created=count;
 }
 static void clicked(void *event){
  int id=(int)(intptr_t)F(0x429128,void*,void*)(event);
@@ -199,6 +221,12 @@ static void clicked(void *event){
   int i=offset+id-VPN_PROFILE_EVENT_BASE;
   if(vpn_can_activate(&shown,i)){snprintf(selected_id,sizeof selected_id,"%s",shown.profiles[i].id);snprintf(selected_name,sizeof selected_name,"%s",shown.profiles[i].name);}
   backend_snapshot(&shown);render();return;
+ }
+ if(id>=VPN_PRESET_EVENT_BASE&&id<VPN_PRESET_EVENT_BASE+MAX_PRESETS){
+  if(shown.busy)return;
+  int i=id-VPN_PRESET_EVENT_BASE;
+  if(i<shown.preset_count&&backend_preset(shown.presets[i].id))backend_snapshot(&shown);
+  render();return;
  }
  if(id>=60){
   if(esim_shown.busy)return;
@@ -294,8 +322,45 @@ static void render(void){
  text(notice,vpn_display_status(&shown,tr_ru()));
  const char *hint=vpn_display_hint(&shown,tr_ru());
  flag(status_hint,HIDDEN,!hint);text(status_hint,hint?hint:"");
- int hint_height=hint?VPN_STATUS_HINT_HEIGHT:0,viewport_height=VPN_VIEWPORT_HEIGHT-hint_height;
- pos(profile_heading,16,52+hint_height);pos(profile_scroll,0,VPN_VIEWPORT_Y+hint_height);size(profile_scroll,320,viewport_height);
+ int preset_group=shown.preset_count>0&&shown.presets_visible;
+ if(preset_group){
+  ensure_preset_tiles(shown.preset_count);
+  for(int i=0;i<MAX_PRESETS;i++){
+   if(i>=shown.preset_count){if(preset_cards[i])flag(preset_cards[i],HIDDEN,1);continue;}
+   const struct preset_summary *preset=&shown.presets[i];
+   char name[1024],caption[1600];
+   display_text_name(preset->name,name,sizeof name);
+   if(preset->active&&!preset->applied){
+    snprintf(caption,sizeof caption,"%s · %s",name,tr("Примените в программе","Apply in the app"));
+    size(preset_labels[i],258,44);flag(preset_pings[i],HIDDEN,1);
+   }else{
+    snprintf(caption,sizeof caption,"%s",name);
+    if(preset->active&&preset->delay_valid){
+     size(preset_labels[i],196,44);
+     char ping[32];snprintf(ping,sizeof ping,"%d ms",preset->delay_ms);
+     text(preset_pings[i],ping);ping_text(preset_pings[i],preset->delay_ms);flag(preset_pings[i],HIDDEN,0);
+    }else{
+     size(preset_labels[i],258,44);flag(preset_pings[i],HIDDEN,1);
+    }
+   }
+   text(preset_labels[i],caption);
+   flag(preset_cards[i],HIDDEN,0);
+   flag(preset_marks[i],HIDDEN,!preset->active);
+   flag(preset_cards[i],CLICKABLE,preset->candidate_count>0&&!shown.busy&&!(preset->active&&shown.enabled&&!preset->applied));
+  }
+  char preset_heading_text[96];
+  snprintf(preset_heading_text,sizeof preset_heading_text,"%s · %d",tr("VPN пресеты","VPN presets"),shown.preset_count);
+  text(preset_heading,preset_heading_text);
+ }else{
+  for(int i=0;i<MAX_PRESETS;i++)if(preset_cards[i])flag(preset_cards[i],HIDDEN,1);
+  text(preset_heading,"");
+ }
+ flag(preset_heading,HIDDEN,!preset_group);
+ int profile_base=preset_group?VPN_SECTION_HEADING_HEIGHT+shown.preset_count*VPN_PROFILE_STEP:0;
+ int hint_height=hint?VPN_STATUS_HINT_HEIGHT:0;
+ int viewport_height=VPN_VIEWPORT_HEIGHT-hint_height;
+ pos(preset_heading,16,0);pos(profile_heading,16,profile_base);
+ pos(profile_scroll,0,VPN_VIEWPORT_Y+hint_height);size(profile_scroll,320,viewport_height);
  int list_changed=rendered_profile_count!=shown.count;
  for(int i=0;!list_changed&&i<shown.count;i++)if(strcmp(rendered_profile_ids[i],shown.profiles[i].id))list_changed=1;
  if(list_changed){offset=0;profile_scroll_bottom=0;rendered_profile_count=shown.count;for(int i=0;i<shown.count;i++)memcpy(rendered_profile_ids[i],shown.profiles[i].id,37);}
@@ -304,12 +369,13 @@ static void render(void){
  if(shown.count>VPN_LIST_ROWS)snprintf(heading,sizeof heading,"%s · %d–%d/%d",tr("Профили","Profiles"),offset+1,offset+window.count,shown.count);
  else snprintf(heading,sizeof heading,"%s · %d",tr("Профили","Profiles"),shown.count);
  text(profile_heading,heading);
- for(int i=0;i<VPN_LIST_ROWS;i++){int idx=offset+i;flag(profile_cards[i],HIDDEN,i>=window.count);flag(profile_cards[i],CLICKABLE,i<window.count&&vpn_can_activate(&shown,idx));if(i<window.count){char name[1024],caption[1056];pos(profile_cards[i],14,vpn_list_row_y(window,i));display_text_name(shown.profiles[idx].name,name,sizeof name);snprintf(caption,sizeof caption,"%s%s",shown.profiles[idx].ikev2?"IKEv2 · ":"",name);text(profile_labels[i],caption);flag(profile_marks[i],HIDDEN,!shown.profiles[idx].active);}}
+ for(int i=0;i<VPN_LIST_ROWS;i++){int idx=offset+i;flag(profile_cards[i],HIDDEN,i>=window.count);flag(profile_cards[i],CLICKABLE,i<window.count&&vpn_can_activate(&shown,idx));if(i<window.count){char name[1024],caption[1056];pos(profile_cards[i],14,profile_base+VPN_SECTION_HEADING_HEIGHT+vpn_list_row_y(window,i));display_text_name(shown.profiles[idx].name,name,sizeof name);snprintf(caption,sizeof caption,"%s%s",shown.profiles[idx].ikev2?"IKEv2 · ":"",name);text(profile_labels[i],caption);flag(profile_marks[i],HIDDEN,!shown.profiles[idx].active);}}
  flag(profiles_above,HIDDEN,!offset);flag(profiles_below,HIDDEN,!vpn_list_has_more(window));
  flag(profiles_above,CLICKABLE,!shown.busy);flag(profiles_below,CLICKABLE,!shown.busy);
- pos(profiles_below,14,vpn_list_row_y(window,window.count));
+ pos(profiles_above,14,profile_base+VPN_SECTION_HEADING_HEIGHT);
+ pos(profiles_below,14,profile_base+VPN_SECTION_HEADING_HEIGHT+vpn_list_row_y(window,window.count));
  text(profiles_above_label,tr("Профили выше","Earlier profiles"));text(profiles_below_label,tr("Профили ниже","More profiles"));
- if(list_changed||rendered_profile_offset!=offset){int y=profile_scroll_bottom?vpn_list_height(window)-viewport_height:0;if(y<0)y=0;F(0x5380bc,void,void*,int,int)(profile_scroll,y,0);rendered_profile_offset=offset;profile_scroll_bottom=0;}
+ if(list_changed||rendered_profile_offset!=offset){int total=profile_base+VPN_SECTION_HEADING_HEIGHT+vpn_list_height(window);int y=profile_scroll_bottom?total-viewport_height:0;if(y<0)y=0;F(0x5380bc,void,void*,int,int)(profile_scroll,y,0);rendered_profile_offset=offset;profile_scroll_bottom=0;}
  int selected_insecure=0,selected_ikev2=0,selected_exists=0;
  for(int i=0;i<shown.count;i++){if(!strcmp(shown.profiles[i].id,selected_id)){selected_exists=1;snprintf(selected_name,sizeof selected_name,"%s",shown.profiles[i].name);selected_insecure=shown.profiles[i].insecure_tls;selected_ikev2=shown.profiles[i].ikev2;if(!vpn_can_activate(&shown,i))selected_id[0]=0;}}
  if(!selected_exists)selected_id[0]=0;
@@ -361,8 +427,12 @@ static void create(void *form){
  wifi_switch=objmem(56);F(0x534a94,void,void*,void*)(wifi_switch,pages[1]);
  size(wifi_switch,45,24);pos(wifi_switch,258,15);flag(wifi_switch,SCROLLABLE,0);flag(wifi_switch,CHAIN_HOR|BUBBLE,1);
  F(0x534c08,void,void*,void(*)(int,void*),void*)(wifi_switch,wifi_changed,NULL);
- profile_heading=label(pages[1],16,52,288,20,14,"");
  profile_scroll=panel(pages[1],0,VPN_VIEWPORT_Y,320,VPN_VIEWPORT_HEIGHT,0);
+ flag(profile_scroll,CLICKABLE|SCROLLABLE|CHAIN_HOR,1);flag(profile_scroll,CHAIN_VER|BUBBLE,0);
+ F(0x433198,void,void*,unsigned)(P(profile_scroll,8),12);F(0x433134,void,void*,unsigned)(P(profile_scroll,8),3);
+ profile_heading=label(profile_scroll,16,0,288,20,14,"");
+ preset_heading=label(profile_scroll,16,0,288,20,14,"");flag(preset_heading,HIDDEN,1);
+ preset_tiles_created=0;memset(preset_cards,0,sizeof preset_cards);memset(preset_labels,0,sizeof preset_labels);memset(preset_pings,0,sizeof preset_pings);memset(preset_marks,0,sizeof preset_marks);
  flag(profile_scroll,CLICKABLE|SCROLLABLE|CHAIN_HOR,1);flag(profile_scroll,CHAIN_VER|BUBBLE,0);
  F(0x433198,void,void*,unsigned)(P(profile_scroll,8),12);F(0x433134,void,void*,unsigned)(P(profile_scroll,8),3);
  profiles_above=button(profile_scroll,14,0,292,VPN_LIST_MORE_HEIGHT,20,&profiles_above_label);

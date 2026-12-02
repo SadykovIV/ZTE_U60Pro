@@ -3,6 +3,7 @@ mod catalog;
 mod compatibility;
 mod legacy_runtime;
 mod ikev2;
+mod presets;
 mod profile;
 mod screen;
 mod subscription;
@@ -381,7 +382,7 @@ fn commit_deletion(catalog: &catalog::Catalog, targets: &std::collections::BTree
     write_catalog(&root.join(DELETION_PENDING), catalog)?;
     finish_deletion(root, disable)
 }
-fn new_id() -> Result<String> {
+pub(crate) fn new_id() -> Result<String> {
     let id = fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|_| "VPN_WRITE_FAILED")?;
     let id = id.trim();
     if !profile::valid_id(id) { return Err("VPN_WRITE_FAILED"); }
@@ -397,9 +398,145 @@ fn import_profile(mut p: Value) -> Result<()> {
     catalog.profiles.push(p);
     save_catalog(&catalog)
 }
-fn live_proxy(config: &Value) -> Value {
-    if config["backend"] == "ikev2" { config["ikev2"].clone() }
-    else { config["proxies"][0].clone() }
+fn auto_ping(preset: &presets::Preset, ids: &[String], profiles: &[Value]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let (results, at) = if let Some((results, at)) = presets::cached_results(preset, ids, timestamp()) {
+        (results, at)
+    } else {
+        let results = presets::ping_probe(preset, ids, profiles)?;
+        let at = timestamp();
+        presets::remember_ping(&preset.test_url, &results, at);
+        (results, at)
+    };
+    let mut store = presets::load()?;
+    store.ping = Some(presets::PingReport {
+        preset_id: preset.id.clone(),
+        at,
+        test_url: preset.test_url.clone(),
+        results,
+    });
+    presets::save(&store)
+}
+fn activate_preset(id: &str) -> Result<()> {
+    let store = presets::load()?;
+    let preset = store.find(id)?.clone();
+    let catalog = catalog()?;
+    let (ids, total) = presets::candidate_ids(&preset, &catalog.profiles);
+    if total == 0 {
+        return Err("VPN_PRESET_EMPTY");
+    }
+    if total > presets::CANDIDATE_LIMIT {
+        return Err("VPN_PRESET_TOO_MANY");
+    }
+    let config = presets::runtime_config(&preset, &ids, &catalog.profiles)?;
+    validate_config(config.clone())?;
+    let live = json_file(&path("config.json")).ok();
+    if store.active == id
+        && live.as_ref().is_some_and(|value| presets::applied(&preset, &ids, value))
+        && path("config.json").is_file()
+    {
+        manager("enable")?;
+        audit("preset_activated", id)?;
+        return Ok(());
+    }
+    // Publish a complete rollback snapshot before changing either live file.
+    DirBuilder::new()
+        .mode(0o700)
+        .create(path("transaction.preparing"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    for file in ["config.json", "active"] {
+        if path(file).exists() {
+            atomic(
+                &path(&format!("transaction.preparing/{file}")),
+                &read(&path(file), 128 * 1024)?,
+            )?;
+        }
+    }
+    fs::rename(path("transaction.preparing"), path("transaction"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(ROOT)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    write_json(&path("config.json"), &config)?;
+    connect_profile(manager)?;
+    atomic(&path("active"), ids[0].as_bytes())?;
+    fs::rename(path("transaction"), path("transaction.done"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(ROOT)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    fs::remove_dir_all(path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
+    let mut store = presets::load()?;
+    store.active = id.to_owned();
+    store.selection.remove(id);
+    presets::save(&store)?;
+    if let Err(code) = auto_ping(&preset, &ids, &catalog.profiles) {
+        let _ = audit_event("preset_ping_pending", id, Some(code));
+    }
+    audit("preset_activated", id)?;
+    Ok(())
+}
+fn ping_preset(id: &str) -> Result<()> {
+    let store = presets::load()?;
+    let preset = store.find(id)?.clone();
+    let catalog = catalog()?;
+    let (ids, total) = presets::match_ids(&preset, &catalog.profiles);
+    if total == 0 {
+        return Err("VPN_PRESET_EMPTY");
+    }
+    if total > presets::CANDIDATE_LIMIT {
+        return Err("VPN_PRESET_TOO_MANY");
+    }
+    let results = presets::ping_probe(&preset, &ids, &catalog.profiles)?;
+    let at = timestamp();
+    presets::remember_ping(&preset.test_url, &results, at);
+    let mut store = presets::load()?;
+    store.ping = Some(presets::PingReport {
+        preset_id: id.to_owned(),
+        at,
+        test_url: preset.test_url.clone(),
+        results,
+    });
+    presets::save(&store)?;
+    audit("preset_pinged", id)?;
+    Ok(())
+}
+fn sync_preset_active() -> Result<()> {
+    let mut store = presets::load()?;
+    if store.active.is_empty() {
+        return Ok(());
+    }
+    if let Ok(now) = presets::group_now() {
+        if !now.is_empty() && store.selection.get(&store.active) != Some(&now) {
+            let active = store.active.clone();
+            store.selection.insert(active, now.clone());
+            presets::save(&store)?;
+            atomic(&path("active"), now.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+fn clear_preset_selection() -> Result<()> {
+    let mut store = presets::load()?;
+    if !store.active.is_empty() {
+        store.selection.remove(&store.active);
+        store.active.clear();
+        store.ping = None;
+        presets::save(&store)?;
+    }
+    Ok(())
+}
+fn clear_preset_if_gone() -> Result<()> {
+    let mut store = presets::load()?;
+    if !store.active.is_empty() && active()?.is_empty() {
+        store.selection.remove(&store.active);
+        store.active.clear();
+        store.ping = None;
+        presets::save(&store)?;
+    }
+    Ok(())
 }
 fn runtime_config(proxy: &Value) -> Value {
     if ikev2::is_ikev2(proxy) { json!({"backend":"ikev2","ikev2":proxy}) }
@@ -552,13 +689,55 @@ fn status() -> Result<Value> {
         } else {
             wifi::PasswordMode::Main
         });
-    let active = active()?;
-    let mut list = Vec::new();
+    let mut active = active()?;
+    let store = presets::load()?;
     let catalog = catalog()?;
     let live = json_file(&path("config.json")).ok();
+    let running = core_running();
+    if !store.active.is_empty() && running {
+        if let Ok(now) = presets::group_now() {
+            if !now.is_empty() {
+                active = now;
+            }
+        }
+    }
+    let mut preset_rows = Vec::new();
+    let now = timestamp();
+    let fresh_ping = store.ping.as_ref()
+        .filter(|ping| now.saturating_sub(ping.at) <= presets::PING_TTL);
+    for preset in &store.presets {
+        let (ids, total) = presets::candidate_ids(preset, &catalog.profiles);
+        let is_active = preset.id == store.active;
+        let selected = if is_active {
+            active.clone()
+        } else {
+            store.selection.get(&preset.id).cloned().unwrap_or_default()
+        };
+        let selected_name = catalog.profiles.iter()
+            .find(|profile| profile["id"].as_str() == Some(selected.as_str()))
+            .and_then(|profile| profile["name"].as_str())
+            .unwrap_or("")
+            .to_owned();
+        let delay = fresh_ping
+            .filter(|ping| ping.preset_id == preset.id)
+            .and_then(|ping| ping.results.iter().find(|result| result.id == selected && result.ok))
+            .map(|result| result.delay_ms);
+        let mut entry = serde_json::to_value(preset).map_err(|_| "VPN_INVALID_STATE")?;
+        entry["mode"] = json!(preset.mode.as_str());
+        entry["active"] = json!(is_active);
+        entry["applied"] = json!(is_active && live.as_ref().is_some_and(|value| presets::applied(preset, &ids, value)));
+        entry["candidate_count"] = json!(total);
+        entry["candidate_limit"] = json!(presets::CANDIDATE_LIMIT);
+        entry["selected_profile"] = json!(selected);
+        entry["selected_name"] = json!(selected_name);
+        entry["delay_ms"] = json!(delay);
+        preset_rows.push(entry);
+    }
+    let mut list = Vec::new();
     for p in &catalog.profiles {
-        let selected = p["id"].as_str()==Some(&active);
-        list.push(json!({"id":p["id"],"name":p["name"],"transport":p["proxy"]["network"].as_str().unwrap_or(""),"protocol":subscription::protocol(&p["proxy"]),"warnings":p["warnings"],"active":selected,"subscription_id":p["subscription_id"],"update_available":selected&&live.as_ref().is_some_and(|v| live_proxy(v)!=p["proxy"]),"removed_from_subscription":p["removed_from_subscription"]==true}));
+        let selected = p["id"].as_str()==Some(active.as_str());
+        let live_proxy = live.as_ref().and_then(|value| presets::live_proxy_for(value, p["id"].as_str().unwrap_or("")));
+        list.push(json!({"id":p["id"],"name":p["name"],"transport":p["proxy"]["network"].as_str().unwrap_or(""),"protocol":subscription::protocol(&p["proxy"]),"warnings":p["warnings"],"active":selected,"subscription_id":p["subscription_id"],"update_available":selected&&live_proxy.as_ref().is_some_and(|value| Some(value)!=Some(&p["proxy"])),"removed_from_subscription":p["removed_from_subscription"]==true}));
     }
     list.sort_by_key(|p| p["name"].as_str().unwrap_or("").to_lowercase());
     let ike_active = live.as_ref().is_some_and(|v| v["backend"] == "ikev2");
@@ -573,7 +752,7 @@ fn status() -> Result<Value> {
     let enabled = configured && network["enabled"] == true && !path("runtime-disabled").exists();
     let subscriptions: Vec<Value> = catalog.subscriptions.iter().map(|s| json!({"id":s["id"],"name":s["name"],"host":s["host"],"updated_at":s["updated_at"],"profile_count":catalog.profiles.iter().filter(|p|p["subscription_id"]==s["id"]).count()})).collect();
     Ok(
-        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":core_running(),"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
+        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":running,"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"presets":preset_rows,"active_preset":store.active,"preset_ping":fresh_ping,"preset_launcher_visible":presets::launcher_visible(),"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
     )
 }
 fn validate(proxy: Value) -> Result<()> {
@@ -583,7 +762,7 @@ fn validate(proxy: Value) -> Result<()> {
     }
     validate_config(profile::config(proxy, true))
 }
-fn validate_config(config: Value) -> Result<()> {
+pub(crate) fn validate_config(config: Value) -> Result<()> {
     let p = path("validate.json");
     write_json(&p, &config)?;
     let out = process_runner::output(
@@ -655,6 +834,37 @@ enum Request {
     SetEnabled {
         enabled: bool,
     },
+    PresetSave {
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        mode: presets::Mode,
+        #[serde(default)]
+        order: Vec<String>,
+        #[serde(default)]
+        test_url: Option<String>,
+        #[serde(default)]
+        interval: Option<u64>,
+    },
+    PresetDelete {
+        id: String,
+    },
+    PresetActivate {
+        id: String,
+    },
+    PresetDeactivate {
+        id: String,
+    },
+    PresetPing {
+        id: String,
+    },
+    PresetLauncher {
+        visible: bool,
+    },
     ConfigureWifi {
         ssid: String,
         password_mode: wifi::PasswordMode,
@@ -717,6 +927,9 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         recover_runtime(matches!(req, Request::SetEnabled { enabled: false }), manager)?;
     }
     finish_deletion(Path::new(ROOT), || manager("disable"))?;
+    if matches!(&req, Request::Delete { .. } | Request::DeleteProfiles { .. }) {
+        sync_preset_active()?;
+    }
     let mut summary = None;
     match req {
         Request::ConfigureWifi {
@@ -786,12 +999,14 @@ fn dispatch_inner(req: Request) -> Result<Value> {
             let targets = catalog.delete_subscription(&id)?;
             audit("subscription_delete_requested", &id)?;
             commit_deletion(&catalog, &targets, Path::new(ROOT), || manager("disable"))?;
+            clear_preset_if_gone()?;
         }
         Request::DeleteProfiles { ids } => {
             let mut catalog = catalog()?;
             let targets = catalog.delete_profiles(&ids)?;
             audit("delete_profiles_requested", "")?;
             commit_deletion(&catalog, &targets, Path::new(ROOT), || manager("disable"))?;
+            clear_preset_if_gone()?;
         }
         Request::Rename { id, name } => {
             let mut catalog = catalog()?;
@@ -851,14 +1066,76 @@ fn dispatch_inner(req: Request) -> Result<Value> {
                 .and_then(|f| f.sync_all())
                 .map_err(|_| "VPN_WRITE_FAILED")?;
             fs::remove_dir_all(path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
+            clear_preset_selection()?;
             audit("activated", &id)?;
         }
         Request::SetEnabled { enabled } => {
             if enabled && path("wifi-settings.pending").exists() {
                 return Err("VPN_WIFI_SETTINGS_PENDING");
             }
-            audit(if enabled { "enable" } else { "disable" }, &active()?)?;
-            manager(if enabled { "enable" } else { "disable" })?;
+            if enabled {
+                let store = presets::load()?;
+                if !store.active.is_empty() {
+                    let active_preset = store.active.clone();
+                    activate_preset(&active_preset)?;
+                } else {
+                    audit("enable", &active()?)?;
+                    manager("enable")?;
+                }
+            } else {
+                audit("disable", &active()?)?;
+                manager("disable")?;
+            }
+        }
+        Request::PresetSave { id, name, include, exclude, mode, order, test_url, interval } => {
+            let mut store = presets::load()?;
+            let preset = presets::build(
+                presets::Input { name, include, exclude, mode, order, test_url, interval },
+                id.as_deref(),
+            )?;
+            if id.is_some() && !store.presets.iter().any(|item| item.id == preset.id) {
+                return Err("VPN_PRESET_NOT_FOUND");
+            }
+            let preset_id = preset.id.clone();
+            let catalog = catalog()?;
+            let (_, total) = presets::candidate_ids(&preset, &catalog.profiles);
+            if total == 0 {
+                return Err("VPN_PRESET_EMPTY");
+            }
+            let created = store.upsert(preset)?;
+            presets::save(&store)?;
+            audit(if created { "preset_created" } else { "preset_saved" }, &preset_id)?;
+        }
+        Request::PresetDelete { id } => {
+            let mut store = presets::load()?;
+            store.find(&id)?;
+            if store.active == id {
+                manager("disable")?;
+                for name in ["config.json", "active"] {
+                    match fs::remove_file(path(name)) {
+                        Ok(()) => (),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                        Err(_) => return Err("VPN_WRITE_FAILED"),
+                    }
+                }
+            }
+            store.remove(&id);
+            presets::save(&store)?;
+            audit("preset_deleted", &id)?;
+        }
+        Request::PresetActivate { id } => activate_preset(&id)?,
+        Request::PresetDeactivate { id } => {
+            let store = presets::load()?;
+            if store.active != id {
+                return Err("VPN_PRESET_NOT_ACTIVE");
+            }
+            manager("disable")?;
+            audit("preset_deactivated", &id)?;
+        }
+        Request::PresetPing { id } => ping_preset(&id)?,
+        Request::PresetLauncher { visible } => {
+            presets::set_launcher_visible(visible)?;
+            audit(if visible { "preset_launcher_shown" } else { "preset_launcher_hidden" }, "")?;
         }
         Request::Recover => {
             manager("recover")?;
@@ -867,14 +1144,13 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         | Request::Details { .. }
         | Request::SubscriptionDetails { .. }
         | Request::ScreenOpen { .. }
-        | Request::ScreenClose => unreachable!(),
-    }
+        | Request::ScreenClose => unreachable!(),    }
     let mut status = status()?;
     if let Some(summary) = summary { status["last_import"] = summary; }
     Ok(status)
 }
 
-fn timestamp() -> u64 {
+pub(crate) fn timestamp() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 fn subscription_input(url: &str, documents: Option<Vec<String>>) -> Result<subscription::Parsed> {
