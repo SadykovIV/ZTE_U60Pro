@@ -110,8 +110,9 @@ internal static class FirmwareRadioSupport
             var command="test \"$(sha256sum "+quote(path)+" | cut -d ' ' -f1)\" = "+quote(expected)+" && "+quote(path)+" "+probe.Argument;
             try{var reply=await shell.RunAsync(command,timeout:TimeSpan.FromSeconds(150),ct:ct);results[probe.Name+".txt"]=Encoding.UTF8.GetBytes(Output(reply,probe.Header));}
             catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch(SshTrustException){throw;}
             catch{ct.ThrowIfCancellationRequested();results[probe.Name+".txt"]=Encoding.UTF8.GetBytes("status=not_assessed reason=transport_or_probe_failure\n");}
-        }}finally{try{await shell.RunAsync("rm -f "+string.Join(" ",Probes.Select(p=>quote(stage+"/"+p.Name)))+"; rmdir "+quote(stage),timeout:TimeSpan.FromSeconds(15),ct:CancellationToken.None);}catch{/* The session's final continuity check determines whether export can finish. */}}
+        }}finally{try{await shell.RunAsync("rm -f "+string.Join(" ",Probes.Select(p=>quote(stage+"/"+p.Name)))+"; rmdir "+quote(stage),timeout:TimeSpan.FromSeconds(15),ct:CancellationToken.None);}catch(SshTrustException){throw;}catch{/* The session's final continuity check determines whether export can finish. */}}
         return results;
     }
 }

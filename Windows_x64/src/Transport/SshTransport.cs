@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Renci.SshNet;
+using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Transport;
 
 namespace ZteImeiStudio.Transport;
 
@@ -74,11 +76,11 @@ public sealed partial class SshTransport : IRemoteShell
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(EffectiveTimeout(timeout));
         var trustRejected = false;
-        using var client = CreateClient(() => trustRejected = true);
+        SshClient? client = null;
         Task? execution = null;
         try
         {
-            await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
+            client = await ConnectPinnedAsync(() => trustRejected = true, lifetime.Token).ConfigureAwait(false);
             using var remote = client.CreateCommand(command);
             // SSH.NET 2024.x/2025.x has had timer/cancellation races in
             // SshCommand. The outer deadline closes the connection instead.
@@ -113,6 +115,7 @@ public sealed partial class SshTransport : IRemoteShell
             TryDisconnect(client);
             throw;
         }
+        finally { client?.Dispose(); }
     }
 
     public async Task UploadAsync(string remotePath, byte[] data,
@@ -152,12 +155,12 @@ public sealed partial class SshTransport : IRemoteShell
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(timeout);
         var trustRejected = false;
-        using var client = CreateClient(() => trustRejected = true);
+        SshClient? client = null;
         Task? execution = null;
         Task? sending = null;
         try
         {
-            await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false);
+            client = await ConnectPinnedAsync(() => trustRejected = true, lifetime.Token).ConfigureAwait(false);
             using var remote = client.CreateCommand(command);
             remote.CommandTimeout = Timeout.InfiniteTimeSpan;
             execution = remote.ExecuteAsync(CancellationToken.None);
@@ -201,6 +204,7 @@ public sealed partial class SshTransport : IRemoteShell
             throw new SshTrustException("Ключ сервера SSH не совпадает с закреплённым ключом.", error);
         }
         catch { Observe(execution); Observe(sending); TryDisconnect(client); throw; }
+        finally { client?.Dispose(); }
     }
 
     internal static async Task WriteInputAsync(Stream input, byte[]? data, CancellationToken ct)
@@ -251,6 +255,41 @@ public sealed partial class SshTransport : IRemoteShell
         {
             client.Dispose();
             throw;
+        }
+    }
+
+    internal static bool IsTransientConnectionFailure(Exception error) => error is
+        SocketException { SocketErrorCode: SocketError.ConnectionAborted or SocketError.ConnectionReset or
+            SocketError.ConnectionRefused or SocketError.TimedOut or SocketError.NetworkDown or SocketError.NetworkReset or
+            SocketError.NetworkUnreachable or SocketError.HostDown or SocketError.HostUnreachable or SocketError.TryAgain } or
+        TimeoutException or SshOperationTimeoutException or
+        SshConnectionException { DisconnectReason: DisconnectReason.ConnectionLost or
+            DisconnectReason.ServiceNotAvailable or DisconnectReason.TooManyConnections };
+
+    // Each attempt owns a fresh client. No remote command or upload has started here.
+    private async Task<SshClient> ConnectPinnedAsync(Action onTrustRejected, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var rejected = false;
+            var client = CreateClient(() => { rejected = true; onTrustRejected(); });
+            Task? connecting = null;
+            try
+            {
+                connecting = client.ConnectAsync(ct);
+                await connecting.WaitAsync(ct).ConfigureAwait(false);
+                return client;
+            }
+            catch (Exception error)
+            {
+                Observe(connecting);
+                client.Dispose();
+                if (rejected)
+                    throw new SshTrustException("Ключ сервера SSH не совпадает с закреплённым ключом.", error);
+                if (attempt >= 3 || !IsTransientConnectionFailure(error)) throw;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(attempt), ct).ConfigureAwait(false);
         }
     }
 
@@ -358,9 +397,9 @@ public sealed partial class SshTransport : IRemoteShell
             CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
     }
 
-    private static void TryDisconnect(SshClient client)
+    private static void TryDisconnect(SshClient? client)
     {
-        try { if (client.IsConnected) client.Disconnect(); }
+        try { if (client?.IsConnected == true) client.Disconnect(); }
         catch { /* The connection is already unusable. */ }
     }
 }

@@ -1,3 +1,4 @@
+using Renci.SshNet;
 using ZteImeiStudio.Windows.Research;
 namespace ZteImeiStudio.Transport;
 
@@ -11,10 +12,10 @@ public sealed partial class SshTransport
             throw new ArgumentException("Invalid research command limits.");
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromSeconds(seconds));
         var trustRejected=false;
-        using var client=CreateClient(()=>trustRejected=true);
-        try { await client.ConnectAsync(lifetime.Token).WaitAsync(lifetime.Token).ConfigureAwait(false); }
-        catch(Exception error) when(trustRejected) { throw new SshTrustException("SSH host key mismatch; research stopped.",error); }
+        SshClient client;
+        try { client = await ConnectPinnedAsync(() => trustRejected = true, lifetime.Token).ConfigureAwait(false); }
         catch(OperationCanceledException) { return new(ct.IsCancellationRequested?"cancelled":"timeout",null,"","SSH connection did not finish."); }
+        using var session = client;
         using var remote=client.CreateCommand(command); remote.CommandTimeout=Timeout.InfiniteTimeSpan;
         var task=remote.ExecuteAsync(CancellationToken.None);
         var capture=new ResearchCapture(maxBytes);
@@ -22,6 +23,7 @@ public sealed partial class SshTransport
         var stderr=capture.ReadAsync(remote.ExtendedOutputStream,lifetime.Token);
         var status="success"; int? code=null;
         try { await task.WaitAsync(lifetime.Token).ConfigureAwait(false); code=remote.ExitStatus; }
+        catch(Exception error) when(trustRejected) { Observe(task); TryDisconnect(client); throw new SshTrustException("SSH host key mismatch; research stopped.",error); }
         catch(OperationCanceledException) { status=ct.IsCancellationRequested?"cancelled":"timeout"; Observe(task); TryDisconnect(client); }
         catch { Observe(task); TryDisconnect(client); throw; }
         var output=await stdout.ConfigureAwait(false); var errorOutput=await stderr.ConfigureAwait(false);

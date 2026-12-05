@@ -56,12 +56,13 @@ public sealed partial class WindowsModemService
             async Task<ResearchReport> CollectResearch(SshReadProof proof,CancellationToken token)
             {
                 VerifySelection();
-                var captured = new AdaptationResearchShell(researchShell,VerifySelection);
+                var fingerprint = spec.Probes.Single(p => p.Id == "fingerprint");
+                var captured = new AdaptationResearchShell(researchShell, VerifySelection, fingerprint.Command);
                 var engine = new FirmwareResearchEngine(spec,new AdaptationResearchFactory(captured),new ResearchRedactor(new[]{host,key,knownHosts,proof.Cid??"",proof.BootId??""}));
                 var report = await engine.CollectAsync("SSH",proof.Cid is null?null:FirmwareResearchEngine.HashSavedCid(proof.Cid),null,token,
                     boundBootHash:proof.BootId is null?null:FirmwareResearchEngine.HashSavedCid(proof.BootId),enforceTimeLimit:false);
                 token.ThrowIfCancellationRequested();VerifySelection();
-                if(captured.ConnectionLost)throw new InvalidDataException(FirmwareSupportCollector.Failed);
+                captured.EnsureContinuity();
                 return report;
             }
             VerifySelection();
@@ -80,21 +81,39 @@ public sealed partial class WindowsModemService
         public Task<ResearchCommandResult> ListAdbAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
         public Task<ResearchCommandResult> SingleUsbSerialAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
     }
-    private sealed class AdaptationResearchShell(IResearchShell shell,Action verifySelection):IResearchShell
+    private sealed class AdaptationResearchShell(IResearchShell shell, Action verifySelection, string fingerprintCommand) : IResearchShell
     {
         public string Channel=>"SSH";
-        public bool ConnectionLost { get; private set; }
+        private Exception? _failure;
+
+        public void EnsureContinuity()
+        {
+            if (_failure is SshTrustException trust) throw new SshTrustException("SSH host key changed.", trust);
+            if (_failure is not null) throw new InvalidDataException(FirmwareSupportCollector.Failed);
+        }
+
         public async Task<ResearchCommandResult> ExecuteAsync(string command,int seconds,int maxBytes,CancellationToken ct)
         {
+            EnsureContinuity();
+            bool required = command == fingerprintCommand || command == FirmwareResearchEngine.SshAttemptCommand;
             try
             {
+                ct.ThrowIfCancellationRequested();
                 verifySelection();
-                var reply=await shell.ExecuteAsync(command,seconds,maxBytes,ct);
+                ResearchCommandResult reply;
+                try { reply = await shell.ExecuteAsync(command, seconds, maxBytes, ct); }
+                catch (Exception error) when (!required && SshTransport.IsTransientConnectionFailure(error))
+                {
+                    // The engine checks the fingerprint again before continuing with the next observation.
+                    reply = new("failed", null, "", "SSH connection interrupted.");
+                }
+                ct.ThrowIfCancellationRequested();
                 verifySelection();
-                if(reply.Status=="failed" && reply.ExitCode is null || reply.Status=="timeout" && !reply.ConnectionEstablished)ConnectionLost=true;
+                if (required && reply is not { Status: "success", ExitCode: 0, Truncated: false, LocalExitCode: null or 0 })
+                    throw new InvalidDataException(FirmwareSupportCollector.Failed);
                 return reply;
             }
-            catch { ConnectionLost=true;throw; }
+            catch (Exception error) { _failure = error; throw; }
         }
     }
 }

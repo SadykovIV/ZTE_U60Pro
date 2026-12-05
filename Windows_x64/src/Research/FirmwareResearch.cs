@@ -93,6 +93,7 @@ public sealed class ResearchRedactor(IEnumerable<string>? secrets=null)
 public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportFactory factory,ResearchRedactor redactor)
 {
     public const int TotalLimit=16*1024*1024;
+    internal const string SshAttemptCommand = "id -u";
     private readonly List<ResearchProbeResult> _results=[];
     private int _bytes;
     private IResearchShell? _shell;
@@ -157,7 +158,7 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
             try
             {
                 var ssh=factory.OpenSsh();
-                var probe=new ResearchProbe("ssh-attempt",new("Проверка SSH","SSH attempt"),"connection","id -u",10,16384);
+                var probe=new ResearchProbe("ssh-attempt",new("Проверка SSH","SSH attempt"),"connection",SshAttemptCommand,10,16384);
                 _shell=ssh; var sshWatch=Stopwatch.StartNew(); var reply=await ssh.ExecuteAsync(probe.Command,probe.TimeoutSeconds,probe.MaxBytes,ct).ConfigureAwait(false);var result=ToResult(probe,reply,sshWatch.ElapsedMilliseconds);_results.Add(result);
                 if(result.Status=="success")return;
                 _shell=null;

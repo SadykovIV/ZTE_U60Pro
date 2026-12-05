@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -90,7 +92,7 @@ static class FirmwareSupportTests
         {
             var name="fail-"+failure;var fake=new Fake{Failure=failure};
             try {await Capture(name,fake);Check(false,"refuse "+failure);}
-            catch(InvalidDataException error){Check(error.Message==FirmwareSupportCollector.Failed&&!File.Exists(Path.Combine(root,name+".zip")),"refuse "+failure+" with fixed error and no published ZIP");}
+            catch(InvalidDataException error){Check(Regex.IsMatch(error.Message, "^" + Regex.Escape(FirmwareSupportCollector.Failed) + @" \[(inspect-before|stream [a-z_]+|inspect-after|session-proof-after)/verification_or_io\]$") && !File.Exists(Path.Combine(root,name+".zip")),"refuse "+failure+" with fixed error and no published ZIP");}
         }
         using(var cancelled=new CancellationTokenSource())
         {
@@ -140,7 +142,7 @@ static class FirmwareSupportTests
                 Check(!report.Contains("UNLABELED_KNOWN_SECRET_CANARY")&&!report.Contains("PRIVATE_PASSWORD_CANARY")&&!report.Contains("PRIVATE_PEM_CANARY")&&!report.Contains("PRIVATE_LPA_CANARY")&&!report.Contains(Fake.Cid)&&!report.Contains(Fake.Boot)&&report.Contains(new string('e',64)),"fresh survey redacts credentials/identifiers and preserves benign binary SHA256");
                 Check(Text(combinedZip,"manifest.json").Contains("\"identityVerified\": true"),"complete research records matching selected CID and boot proof");
             }
-            foreach(var failure in new[]{"partial","probe-timeout","mixed-cid","mixed-boot","mid-boot","mixed-uid","mixed-os","mixed-arch","connection","trust","initial-timeout","selection","cancel"})
+            foreach(var failure in new[]{"partial","probe-timeout","optional-disconnect","optional-trust","fingerprint-disconnect","mixed-cid","mixed-boot","mid-boot","mixed-uid","mixed-os","mixed-arch","connection","trust","initial-timeout","selection","cancel"})
             {
                 var scenarioRoot=Path.Combine(root,"combined-"+failure);var scenarioFake=new Fake();
                 using var cancellation=new CancellationTokenSource();
@@ -149,8 +151,14 @@ static class FirmwareSupportTests
                 if(failure=="selection")survey.OnCall=()=>typeof(WindowsModemService).GetField("_host",BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(service,"192.0.2.2");
                 var path=Path.Combine(root,"combined-"+failure+".zip");
                 var reply=await service.RunAsync(new(ModemOperation.CollectFirmwareAdaptation,new Dictionary<string,string>{{"destination",path}}),cancellation.Token);
-                Check(!reply.Success && File.Exists(path)==(failure is "partial" or "probe-timeout"),"combined "+failure+" yields "+(failure is "partial" or "probe-timeout"?"an incomplete technical report":"no published ZIP"));
-                if(failure is "partial" or "probe-timeout") {using var zip=ZipFile.OpenRead(path);using var report=JsonDocument.Parse(Text(zip,"research/report.json"));Check(report.RootElement.GetProperty("outcome").GetString()=="partial","partial research outcome remains explicit");CheckPayloads(zip);}
+                bool partialReport = failure is "partial" or "probe-timeout" or "optional-disconnect";
+                Check(!reply.Success && File.Exists(path)==partialReport,"combined "+failure+" publishes the expected outcome");
+                if (failure is "optional-disconnect" or "optional-trust" or "fingerprint-disconnect")
+                {
+                    Check(survey.Faults==1 && !reply.Message.Contains("PRIVATE_CANARY"), failure+" has one failed command and a sanitized message");
+                    if (!partialReport) Check(survey.Calls==survey.CallsAtFault, failure+" stops the selected transport immediately");
+                }
+                if(partialReport) {using var zip=ZipFile.OpenRead(path);using var report=JsonDocument.Parse(Text(zip,"research/report.json"));Check(report.RootElement.GetProperty("outcome").GetString()=="partial","partial research outcome remains explicit");CheckPayloads(zip);}
                 Check(survey.AdbCalls==0&&scenarioFake.Uploads==0,"combined "+failure+" has no ADB fallback or uploads");
             }
             foreach(var partial in new[]{false,true})
@@ -211,6 +219,7 @@ static class FirmwareSupportTests
     sealed class Survey(ResearchSpec spec,Fake target):IResearchTransportFactory,IResearchShell
     {
         public ResearchSpec Spec=>spec;public int Calls,AdbCalls,FirstTransferCount=-1,LastInspectCount;
+        public int Faults, CallsAtFault;
         public string? Failure;public Action? OnCall;public CancellationTokenSource? Cancel;
         public string Channel=>"SSH";public bool SshConfigured=>true;
         public IResearchShell OpenSsh()=>this;
@@ -218,6 +227,15 @@ static class FirmwareSupportTests
         {
             ct.ThrowIfCancellationRequested();Calls++;if(FirstTransferCount<0)FirstTransferCount=target.Transfers;LastInspectCount=target.Inspects;
             OnCall?.Invoke();
+            bool optional = command == spec.Probes.Last().Command;
+            bool fingerprint = command == spec.Probes.Single(p => p.Id == "fingerprint").Command;
+            if (Faults == 0 && (optional && Failure is ("optional-disconnect" or "optional-trust") ||
+                fingerprint && Calls > 4 && Failure == "fingerprint-disconnect"))
+            {
+                Faults++; CallsAtFault = Calls;
+                if (Failure == "optional-trust") throw new SshTrustException("PRIVATE_CANARY", new IOException());
+                throw new SocketException((int)SocketError.ConnectionReset);
+            }
             if(Failure=="trust")throw new SshTrustException("Synthetic rejected trust",new IOException());
             if(Failure=="connection")throw new IOException("Synthetic connection lost");
             if(Failure=="initial-timeout")return Task.FromResult(new ResearchCommandResult("timeout",null,"","",ConnectionEstablished:false));

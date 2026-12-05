@@ -190,6 +190,7 @@ internal static class FirmwareSupportCollector
     {
         try{return PassiveRadioOutput(await shell.RunAsync("sh -s -- radio",helper,TimeSpan.FromSeconds(90),ct));}
         catch(OperationCanceledException){throw;}
+        catch(SshTrustException){throw;}
         catch{ct.ThrowIfCancellationRequested();return Utf8.GetBytes("status=not_assessed reason=passive_transport_failure\n");}
     }
 
@@ -237,17 +238,22 @@ internal static class FirmwareSupportCollector
         var token=ct;
         var stage=Path.Combine(workingDirectory,"capture-"+Guid.NewGuid().ToString("N"));PrivateDirectory(stage);
         string? partial=null;
+        var phase="session-proof";
         try
         {
             var before=await SshReadProof.ReadSessionAsync(shell,token);selected.Verify(before);
             var inspect="sh -s -- inspect "+VerifiedHash.ShellQuote(host);
+            // The inspect pass hashes every firmware file; the Mac collector allows 90 s.
             var firstTime=DateTimeOffset.UtcNow;
-            var first=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(45),token));
+            phase="inspect-before";
+            var first=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(90),token));
+            phase="passive-radio-before";
             var radioPayloads=new Dictionary<string,byte[]> { ["passive-before.txt"]=await PassiveRadio(shell,helper,token) };
             var captures=new Dictionary<string,string>(StringComparer.Ordinal);
             foreach(var item in first.Files.Where(x=>x.State=="present" && x.Bytes<=Inputs.Single(i=>i.Id==x.Id).Limit))
             {
                 token.ThrowIfCancellationRequested();
+                phase="stream "+item.Id;
                 var path=Path.Combine(stage,item.Id+".bin");
                 var command="sh -s -- file "+item.Id+" "+item.Bytes!.Value.ToString(CultureInfo.InvariantCulture)+" "+item.Sha256;
                 var result=await stream(command,path,item.Bytes.Value,TimeSpan.FromSeconds(180),token,helper);
@@ -258,22 +264,27 @@ internal static class FirmwareSupportCollector
                 captures.Add(item.Id,path);
             }
             verifySelection?.Invoke();
+            phase="research-survey";
             var research=collectResearch is null?null:await collectResearch(before,token);
             if(research is not null)ValidateResearch(research,before);
             token.ThrowIfCancellationRequested();verifySelection?.Invoke();
+            phase="native-radio";
             Dictionary<string,byte[]> nativeRadio;
             if(before.Architecture!="aarch64")nativeRadio=new(){["native-status.txt"]=Utf8.GetBytes("status=not_assessed reason=architecture_unsupported\n")};
             else if(collectRadio is not null)nativeRadio=await collectRadio(before.Uid=="0",token);
             else {Require(resources is not null);nativeRadio=await FirmwareRadioSupport.CollectAsync(resources!,shell,before.Uid=="0",token);}
             foreach(var (name,data) in nativeRadio){Require((name=="native-status.txt" || FirmwareRadioSupport.Probes.Any(p=>p.Name+".txt"==name)) && data.Length<=131072);radioPayloads.Add(name,data);}
+            phase="passive-radio-after";
             radioPayloads.Add("passive-after.txt",await PassiveRadio(shell,helper,token));
             token.ThrowIfCancellationRequested();verifySelection?.Invoke();
-            var last=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(45),token));
+            phase="inspect-after";
+            var last=Parse(await shell.RunAsync(inspect,helper,TimeSpan.FromSeconds(90),token));
             var lastTime=DateTimeOffset.UtcNow;
             Require(first.Files.SequenceEqual(last.Files));
             foreach(var key in new[]{"uid","os","architecture","firmware","inner","openwrt_version","target"})
                 Require(first.Facts[key] == last.Facts[key]);
             // Runtime facts may change while collecting; both observations retain their timestamps.
+            phase="session-proof-after";
             var after=await SshReadProof.ReadSessionAsync(shell,token);before.Verify(after);selected.Verify(after);
             var filesComplete=Inputs.Where(x=>x.Required).All(x=>captures.ContainsKey(x.Id));
             var complete=filesComplete && research?.Outcome=="complete";
@@ -303,6 +314,7 @@ internal static class FirmwareSupportCollector
                 firstObservedAt=firstTime,lastObservedAt=lastTime,factsBefore=first.Facts,factsAfter=last.Facts,files=Inputs.Select(x=>new {id=x.Id,path=x.RemotePath,archivePath=x.ArchivePath,required=x.Required,observation=first.Files.Single(f=>f.Id==x.Id),captureStatus=captures.ContainsKey(x.Id)?"verified":first.Files.Single(f=>f.Id==x.Id).Bytes>x.Limit?"over_limit":"unavailable"}),payloads,
             },Json)));
             var directory=Path.GetDirectoryName(destination)!;PrivateDirectory(directory);
+            phase="zip";
             partial=Path.Combine(directory,".zte-firmware-support-"+Guid.NewGuid().ToString("N")+".partial");
             using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
@@ -329,8 +341,19 @@ internal static class FirmwareSupportCollector
             return new(destination,complete,captures.Count);
         }
         catch(OperationCanceledException) {throw;}
-        catch(Exception)
-        {throw new InvalidDataException(Failed);}
+        catch(Exception error)
+        {
+            token.ThrowIfCancellationRequested();
+            // Only fixed categories and the validated manifest file ID can enter the journal.
+            var reason = error switch
+            {
+                SshTrustException => "ssh_trust",
+                _ when SshTransport.IsTransientConnectionFailure(error) => "connection",
+                UnauthorizedAccessException => "access",
+                _ => "verification_or_io"
+            };
+            throw new InvalidDataException($"{Failed} [{phase}/{reason}]");
+        }
         finally {if(partial is not null&&File.Exists(partial))File.Delete(partial);if(Directory.Exists(stage))Directory.Delete(stage,true);}
     }
 }
