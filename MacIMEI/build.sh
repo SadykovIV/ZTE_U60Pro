@@ -1,6 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
+python3 DeviceHelpers/build.py --check
 python3 ../tools/check_cleanup_compatibility.py
 APP="$PWD/dist/ZTE U60Pro Manager.app"
 if [[ -e "$APP" ]]; then rm -rf "$APP"; fi
@@ -25,7 +26,7 @@ support_pin=re.search(r'static let helperSHA256 = "([a-f0-9]{64})"',support_sour
 if not support_pin or hashlib.sha256((root/'Resources/FirmwareSupport/collect.sh').read_bytes()).hexdigest()!=support_pin.group(1): raise SystemExit('Firmware support helper release pin mismatch')
 PIN_CHECK
 /usr/bin/swiftc -module-cache-path "$PWD/.build/module-cache" -swift-version 5 -parse-as-library -debug-prefix-map "${PWD}=MacIMEI" -O -target arm64-apple-macosx13.0 Sources/*.swift -o "$APP/Contents/MacOS/ZTEU60ProManager"
-cp DeviceHelpers/bin/zte_nv DeviceHelpers/bin/zte_config DeviceHelpers/bin/zte_config_read "$APP/Contents/Resources/"
+cp ../Windows_x64/Resources/Helpers/helpers.json DeviceHelpers/bin/zte_nv DeviceHelpers/bin/zte_config DeviceHelpers/bin/zte_config_read "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp Resources/Licenses/* "$APP/Contents/Resources/Licenses/"
 mkdir -p "$APP/Contents/Resources/Onboarding"
@@ -68,8 +69,7 @@ cp -R Resources/AgentDashboard/. "$APP/Contents/Resources/AgentDashboard/"
 python3 - "$APP" <<'PY'
 import hashlib,json,pathlib,plistlib,sys
 app=pathlib.Path(sys.argv[1]); res=app/'Contents/Resources'
-(res/'helpers.json').write_text(json.dumps({n:hashlib.sha256((res/n).read_bytes()).hexdigest() for n in ['zte_nv','zte_config','zte_config_read']},indent=2)+'\n')
-info={'CFBundleName':'ZTE U60Pro Manager','CFBundleDisplayName':'ZTE U60Pro Manager','CFBundleIdentifier':'local.zte.imei-studio','CFBundleVersion':'81','CFBundleShortVersionString':'1.31','CFBundleExecutable':'ZTEU60ProManager','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'13.0','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True,'NSAppTransportSecurity':{'NSAllowsArbitraryLoads':True},'NSPrincipalClass':'NSApplication','NSLocalNetworkUsageDescription':'Подключение к вашему модему для чтения, резервного копирования и настройки устройства.','CFBundleIconFile':'AppIcon'}
+info={'CFBundleName':'ZTE U60Pro Manager','CFBundleDisplayName':'ZTE U60Pro Manager','CFBundleIdentifier':'local.zte.imei-studio','CFBundleVersion':'82','CFBundleShortVersionString':'1.32','CFBundleExecutable':'ZTEU60ProManager','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'13.0','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True,'NSAppTransportSecurity':{'NSAllowsArbitraryLoads':True},'NSPrincipalClass':'NSApplication','NSLocalNetworkUsageDescription':'Подключение к вашему модему для чтения, резервного копирования и настройки устройства.','CFBundleIconFile':'AppIcon'}
 (app/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
 setup=res/'Onboarding'
 setup_manifest = json.loads((setup/'SHA256.json').read_text())
@@ -78,8 +78,8 @@ PY
 if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/"; fi
 /usr/bin/codesign --force --sign - "$APP"
 /usr/bin/codesign --verify --deep --strict "$APP"
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP" "$PWD/dist/ZTE-U60Pro-Manager-1.31-arm64.zip"
-(cd dist && /usr/bin/shasum -a 256 "ZTE-U60Pro-Manager-1.31-arm64.zip") > "$PWD/dist/SHA256SUMS"
+/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP" "$PWD/dist/ZTE-U60Pro-Manager-1.32-arm64.zip"
+(cd dist && /usr/bin/shasum -a 256 "ZTE-U60Pro-Manager-1.32-arm64.zip") > "$PWD/dist/SHA256SUMS"
 python3 - "$APP" <<'PY'
 import datetime, hashlib, json, pathlib, plistlib, re, sys
 app = pathlib.Path(sys.argv[1]); root = pathlib.Path.cwd(); res = app/'Contents/Resources'

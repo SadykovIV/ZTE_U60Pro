@@ -4,6 +4,8 @@
 
 **[Download ZTE U60Pro Manager 1.31 and Agent 2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.31)** · [Release notes](docs/RELEASE-1.31.md)
 
+Local build **1.32** includes the audit fixes and IMEI recovery changes. [Changes in 1.32](docs/RELEASE-1.32.md).
+
 Select multiple VPN profiles to delete them together. Removing a subscription also removes every profile it owns. Update the modem’s VPN components to controller 1.7.0 to use these actions.
 
 ## Supported ZTE U60 Pro / MU5250 firmware
@@ -320,7 +322,7 @@ adaptation before switching is allowed.
 
 ## Quick start
 
-1. Use the **1.31** Manager ZIP for your OS. On Mac, open the included `.app`. On Windows, extract the entire archive and run its Manager EXE, keeping the `Resources` folder alongside it. No separate .NET installation is needed; USB ADB may require a modem driver.
+1. Use the Manager ZIP for your OS. On Mac, open the included `.app`. On Windows, extract the entire archive and run its Manager EXE, keeping the `Resources` folder alongside it. No separate .NET installation is needed; USB ADB may require a modem driver.
 2. Open **Modem preparation → Connection** and connect over SSH. If SSH is not configured, use the separate preparation action: working root USB ADB first; otherwise, stock USB debug through the web interface, followed by the verified backup method. Web methods require the stock web password; the manual backup key is optional. The SSH key is created on the computer, and device binding is checked over USB. Working SSH does not require preparation again. All ordinary application operations use SSH; Web and Agent buttons open a browser. For firmware adaptation, use **Diagnostics → Firmware adaptation data** after connecting. [Methods, commands, and recovery after interruption](docs/ADB-PREPARATION.md).
 3. Save a backup before making changes. IMEI operations create their mandatory backup automatically.
 4. Install the components you need. Use **VPN** to install its components and manage profiles directly in the application or the agent web dashboard. Install and configure screen pages in **Launcher**. The verified catalog includes htop and experimental opkg; its list is updated separately from GitHub. Terminal opens an SSH session automatically. Installed applications outside the catalog can also be removed.

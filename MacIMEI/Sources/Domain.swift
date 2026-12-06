@@ -147,6 +147,11 @@ struct BackupItem: Identifiable, Sendable { var id: String; var date: String; va
 struct Transaction: Codable, Sendable {
     var schema = 1; var id: String; var backupID: String; var identity: Identity; var targetHex: [String]; var connection: Connection
     var phase: String; var finalBootBefore: String?; var completed = false
+    var enableBootBefore: String?
+    var configMutationStartedAt: Date?
+    var writeStartedAt: Date?
+    var cancellationRequested: Bool?
+    var cancelBootBefore: String?
 }
 func secureDirectory(_ url: URL) throws {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

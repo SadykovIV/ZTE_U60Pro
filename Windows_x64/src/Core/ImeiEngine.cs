@@ -31,7 +31,8 @@ public sealed record ImeiReadState(DeviceIdentity Identity, string Primary, stri
 public sealed record ImeiBackupManifest(int Schema, string Id, DateTimeOffset Created, DeviceIdentity Identity, string[] Imeis, Dictionary<string,string> Hashes);
 public sealed record ImeiPending(int Schema, string Id, string BackupId, DeviceIdentity Identity, string[] TargetHex,
     string Phase, string? FinalBootBefore = null, DateTimeOffset? WriteStartedAt = null,
-    DateTimeOffset? ConfigMutationStartedAt = null);
+    DateTimeOffset? ConfigMutationStartedAt = null, string? EnableBootBefore = null,
+    bool CancellationRequested = false, string? CancelBootBefore = null);
 
 /// <summary>Windows port of the B31 NV550 transaction. A journal survives process/device restarts.</summary>
 public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, string resourcesRoot, bool skipFirmwareCheck = false)
@@ -44,7 +45,7 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
     private string LockJournal => Path.Combine(storageRoot, "imei-lock.json");
     private string LocalLock => Path.Combine(storageRoot, "imei-operation.lock");
     private string? lockToken;
-    private DeviceIdentity? lockIdentity;
+    private int operationActive;
     private FileStream? localLock;
     private sealed record LockOwnership(int Schema, string Token, string Cid, string FirmwareHash);
 
@@ -77,20 +78,21 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
 
     private async Task AcquireLock(DeviceIdentity identity, CancellationToken ct)
     {
-        if (lockToken is not null)
-        {
-            if (lockIdentity is null || !SameDevice(lockIdentity, identity))
-                throw new InvalidDataException("Блокировка относится к другому модему.");
-            return;
-        }
         Directory.CreateDirectory(storageRoot);
         var handle = new FileStream(LocalLock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
             if (File.Exists(Path.Combine(storageRoot,"adb-access-pending.json")))
                 throw new InvalidOperationException("Сначала завершите включение диагностического ADB.");
+            if (File.Exists(Pending))
+            {
+                var journal = JsonSerializer.Deserialize<ImeiPending>(await File.ReadAllTextAsync(Pending, ct));
+                if (journal?.Identity is null || !SameDevice(journal.Identity, identity))
+                    throw new InvalidDataException("Подключён другой модем или повреждён журнал IMEI.");
+            }
             LockOwnership owner;
-            if (File.Exists(LockJournal))
+            var savedOwner = File.Exists(LockJournal);
+            if (savedOwner)
             {
                 owner = JsonSerializer.Deserialize<LockOwnership>(await File.ReadAllTextAsync(LockJournal, ct))
                     ?? throw new InvalidDataException("Повреждён локальный токен блокировки.");
@@ -103,10 +105,14 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
                 owner = new LockOwnership(1, Guid.NewGuid().ToString(), identity.Cid, identity.FirmwareHash);
                 await SaveJson(LockJournal, owner, ct);
             }
-            await AcquireRemoteToken(owner.Token, ct);
+            try { await AcquireRemoteToken(owner.Token, ct); }
+            catch (DeviceLockConflictException) when (!savedOwner && !File.Exists(Pending))
+            {
+                File.Delete(LockJournal);
+                throw;
+            }
             localLock = handle;
             lockToken = owner.Token;
-            lockIdentity = identity;
         }
         catch { handle.Dispose(); throw; }
     }
@@ -114,15 +120,18 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
     private async Task AcquireRemoteToken(string token, CancellationToken ct)
     {
         var command = "umask 077; if mkdir /tmp/zte-imei-app.lock 2>/dev/null; then printf '%s' " +
-            VerifiedHash.ShellQuote(token) + " > /tmp/zte-imei-app.lock/owner; else test \"$(cat /tmp/zte-imei-app.lock/owner 2>/dev/null)\" = " +
-            VerifiedHash.ShellQuote(token) + "; fi";
-        await Remote(command, ct: ct);
+            VerifiedHash.ShellQuote(token) + " > /tmp/zte-imei-app.lock/owner; else owner=$(cat /tmp/zte-imei-app.lock/owner) || exit 1; test \"$owner\" = " +
+            VerifiedHash.ShellQuote(token) + " || exit 73; fi";
+        var result = await Raw(command, ct: ct);
+        if (result.ExitCode == 73)
+            throw new DeviceLockConflictException();
+        if (result.ExitCode != 0) throw new IOException("Не удалось подтвердить владельца блокировки модема.");
     }
+    private sealed class DeviceLockConflictException() : InvalidOperationException("Модем занят другой операцией. Дождитесь её окончания.");
     private async Task ReleaseLock()
     {
         if (lockToken is not { } token) return;
         lockToken = null;
-        lockIdentity = null;
         try
         {
             // A timed-out helper can still be finishing a raw write. Keep its
@@ -140,9 +149,15 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
     }
     private async Task<T> Locked<T>(DeviceIdentity identity, Func<CancellationToken,Task<T>> work, CancellationToken ct)
     {
-        await AcquireLock(identity, ct);
-        try { return await work(ct); }
-        finally { await ReleaseLock(); }
+        if (Interlocked.Exchange(ref operationActive, 1) != 0)
+            throw new InvalidOperationException("Другая операция с IMEI уже выполняется.");
+        try
+        {
+            await AcquireLock(identity, ct);
+            try { return await work(ct); }
+            finally { await ReleaseLock(); }
+        }
+        finally { Volatile.Write(ref operationActive, 0); }
     }
 
     private async Task<string> Helper(string name, string mode, byte[]? plan = null, CancellationToken ct = default)

@@ -27,7 +27,11 @@ public sealed partial class ImeiEngine
     }
 
     /// <summary>Explicitly reconcile an interrupted transaction; never starts a fresh write.</summary>
-    public async Task<ImeiState> ResumeAsync(CancellationToken ct = default)
+    public Task<ImeiState> ResumeAsync(CancellationToken ct = default) => RecoverAsync(false, ct);
+
+    public Task<ImeiState> CancelAsync(CancellationToken ct = default) => RecoverAsync(true, ct);
+
+    private async Task<ImeiState> RecoverAsync(bool cancel, CancellationToken ct)
     {
         if (File.Exists(Path.Combine(storageRoot, "component-cleanup-pending.json")))
             throw new InvalidOperationException("Сначала завершите очистку компонентов программы в подготовке модема.");
@@ -35,7 +39,7 @@ public sealed partial class ImeiEngine
         if (File.Exists(Path.Combine(storageRoot, "adb-access-pending.json")))
             throw new InvalidOperationException("Сначала завершите включение диагностического ADB.");
         var identity = await IdentityForWriteAsync(ct);
-        return await Locked(identity, token => ResumeCoreAsync(identity, token), ct);
+        return await Locked(identity, token => ResumeCoreAsync(identity, token, cancel), ct);
     }
 
     public bool HasPendingTransaction => File.Exists(Pending);
@@ -85,17 +89,24 @@ public sealed partial class ImeiEngine
         }, ct);
     }
 
-    private async Task<ImeiState> ResumeCoreAsync(DeviceIdentity connected, CancellationToken ct)
+    private async Task<ImeiState> ResumeCoreAsync(DeviceIdentity connected, CancellationToken ct, bool cancel = false)
     {
         var pending = JsonSerializer.Deserialize<ImeiPending>(await File.ReadAllTextAsync(Pending, ct))
             ?? throw new InvalidDataException("Повреждён журнал IMEI.");
         if (!((pending.Schema == 1 && pending.TargetHex is { Length: 2 }) || (pending.Schema == 2 && pending.TargetHex is { Length: 1 })) || !Guid.TryParse(pending.Id, out _) ||
             !Guid.TryParse(pending.BackupId, out _) ||
-            pending.TargetHex.Any(value => value.Length != 256) ||
+            pending.TargetHex.Any(value => value?.Length != 256) ||
+            (pending.EnableBootBefore is not null && !Guid.TryParse(pending.EnableBootBefore, out _)) ||
+            (pending.CancelBootBefore is not null && (!pending.CancellationRequested || !Guid.TryParse(pending.CancelBootBefore, out _))) ||
             pending.Phase is not ("prepared" or "enabling" or "rebooting-to-enable" or "writing" or
                 "written" or "restoring-config" or "final-reboot"))
             throw new InvalidDataException("Повреждён журнал операции IMEI.");
-        if (pending.Phase is "enabling" or "restoring-config")
+        if (pending.CancellationRequested && !cancel)
+            throw new InvalidOperationException("Отмена уже начата. Выберите «Отменить операцию IMEI».");
+        if (cancel && (pending.WriteStartedAt is not null || pending.Phase is not ("prepared" or "enabling" or "rebooting-to-enable")))
+            throw new InvalidOperationException("Запись NV уже началась. Выберите «Продолжить».");
+        if ((pending.Phase is "enabling" or "restoring-config") && !pending.CancellationRequested ||
+            pending.ConfigMutationStartedAt is not null)
         {
             if (pending.ConfigMutationStartedAt is not { } started)
                 throw new InvalidDataException("В журнале нет времени изменения config. Автоматический повтор запрещён.");
@@ -110,7 +121,7 @@ public sealed partial class ImeiEngine
             throw new InvalidDataException("Подключён другой модем или изменена прошивка.");
 
         var (backup, original, originalConfig) = await LoadBackup(Path.Combine(Backups, pending.BackupId), ct);
-        if (!SameDevice(backup.Identity, pending.Identity))
+        if (backup.Id != pending.BackupId || !SameDevice(backup.Identity, pending.Identity))
             throw new InvalidDataException("Бэкап и журнал относятся к разным устройствам.");
         var desired = pending.TargetHex.Select(Convert.FromHexString).ToArray();
         if (desired.Length != original.Length) throw new InvalidDataException("Число активных NV550 не совпадает с бэкапом.");
@@ -130,42 +141,57 @@ public sealed partial class ImeiEngine
             throw new InvalidDataException("После подтверждённой записи NV изменился. Повторная запись запрещена.");
         var diskConfig = await ReadConfig(ct);
         CheckKnownConfig(diskConfig, originalConfig, candidateConfig);
+        if (await IdentityForWriteAsync(ct) != connected)
+            throw new InvalidDataException("Во время проверки изменился модем или его загрузка.");
+        if (cancel)
+            return await CancelBeforeWrite(pending, connected, current, original, diskConfig, originalConfig, configPlan, ct);
         var boot = connected.BootId;
 
         if (!PairEqual(current, desired))
         {
-            if (diskConfig.AsSpan().SequenceEqual(originalConfig))
+            var wasWriting = pending.Phase == "writing";
+            var enableBoot = pending.EnableBootBefore ?? pending.Identity.BootId;
+            var candidateOnDisk = diskConfig.AsSpan().SequenceEqual(candidateConfig);
+            if (!candidateOnDisk)
             {
-                pending = pending with { Phase = "enabling", ConfigMutationStartedAt = DateTimeOffset.UtcNow };
+                if (wasWriting || pending.Phase == "rebooting-to-enable" ||
+                    pending.Phase == "enabling" && boot != enableBoot)
+                    throw new InvalidDataException("После перезагрузки разрешение записи не подтверждено. До начала записи NV доступна отмена.");
+                enableBoot = boot;
+                pending = pending with { Phase = "enabling", EnableBootBefore = boot, ConfigMutationStartedAt = DateTimeOffset.UtcNow };
                 await SaveJson(Pending, pending, ct);
                 await Helper("zte_config", "--enable-flag", configPlan, ct);
-                diskConfig = await ReadConfig(ct);
-                if (!diskConfig.AsSpan().SequenceEqual(candidateConfig))
-                    throw new InvalidDataException("Флаг записи config не подтвердился.");
-            }
-            pending = pending with { Phase = "rebooting-to-enable", ConfigMutationStartedAt = null };
-            await SaveJson(Pending, pending, ct);
-
-            if (boot == pending.Identity.BootId)
-            {
-                connected = await RebootAsync(boot, pending.Identity, ct);
-                boot = connected.BootId;
             }
             else
             {
-                // A prior run can have completed the enable reboot just before
-                // the host stopped; a new boot ID proves it happened.
-                connected = await IdentityForWriteAsync(ct);
-                if (!SameDevice(connected, pending.Identity))
-                    throw new InvalidDataException("После перезагрузки подключён другой модем.");
+                if (pending.Phase == "prepared") throw new InvalidDataException("Config изменился до начала операции.");
+                // Legacy journals predate the per-enable boot checkpoint. Witness a
+                // fresh boot from the verified candidate instead of guessing its age.
+                if (pending.EnableBootBefore is null) enableBoot = boot;
             }
 
-            var afterConfig = await ReadConfig(ct);
-            CheckKnownConfig(afterConfig, originalConfig, candidateConfig);
-            if (!afterConfig.AsSpan().SequenceEqual(candidateConfig))
-                throw new InvalidDataException("После перезагрузки разрешение записи не сохранилось.");
+            if (!wasWriting)
+            {
+                pending = pending with { Phase = "rebooting-to-enable", EnableBootBefore = enableBoot, ConfigMutationStartedAt = null };
+                await SaveJson(Pending, pending, ct);
+                if (boot == enableBoot)
+                {
+                    await Helper("zte_config", "--check-candidate", configPlan, ct);
+                    if (await IdentityForWriteAsync(ct) != connected)
+                        throw new InvalidDataException("Модем перезагрузился до подтверждения config.");
+                    connected = await RebootAsync(boot, pending.Identity, ct);
+                    boot = connected.BootId;
+                }
+            }
+            diskConfig = await ReadConfig(ct);
+            CheckKnownConfig(diskConfig, originalConfig, candidateConfig);
+            if (!diskConfig.AsSpan().SequenceEqual(candidateConfig))
+                throw new InvalidDataException("После перезагрузки разрешение записи не подтверждено. До начала записи NV доступна отмена.");
+            await Helper("zte_config", "--check-candidate", configPlan, ct);
             current = await Snapshot(ct);
             CheckKnownPair(current, original, desired);
+            if (await IdentityForWriteAsync(ct) != connected)
+                throw new InvalidDataException("Во время проверки изменился модем или его загрузка.");
             if (!PairEqual(current, desired))
             {
                 var plan = current.Concat(desired).SelectMany(record => record).ToArray();
@@ -212,8 +238,8 @@ public sealed partial class ImeiEngine
         if (!PairEqual(final.Nv, desired))
             throw new InvalidDataException("IMEI после заключительной перезагрузки не совпали.");
         await Helper("zte_config", "--check-original", configPlan, ct);
-        if (!(await ReadConfig(ct)).AsSpan().SequenceEqual(originalConfig))
-            throw new InvalidDataException("После перезагрузки config не совпал с исходным.");
+        if (!(await ReadConfig(ct)).AsSpan().SequenceEqual(originalConfig) || await IdentityForWriteAsync(ct) != finalIdentity)
+            throw new InvalidDataException("После перезагрузки config или устройство изменились.");
 
         var complete = pending with { Phase = "complete" };
         var resultPath = Path.Combine(storageRoot, "IMEIResults", pending.Id + ".json");
@@ -225,6 +251,49 @@ public sealed partial class ImeiEngine
         }, ct);
         File.Delete(Pending);
         return final;
+    }
+
+    private async Task<ImeiState> CancelBeforeWrite(ImeiPending pending, DeviceIdentity connected, byte[][] current,
+        byte[][] original, byte[] diskConfig, byte[] originalConfig, byte[] configPlan, CancellationToken ct)
+    {
+        var imeis = original.Select(record => ImeiCodec.DecodeNv550(record)).ToArray();
+        if (!PairEqual(current, original) || !(await ApiPair(original.Length, ct)).SequenceEqual(imeis))
+            throw new InvalidDataException("Отмена остановлена. Исходные NV и IMEI модема должны совпадать с бэкапом.");
+        var originalOnDisk = diskConfig.AsSpan().SequenceEqual(originalConfig);
+        if (!originalOnDisk && (pending.Phase == "prepared" || pending.CancelBootBefore is not null))
+            throw new InvalidDataException("Config изменился вне подтверждённого этапа операции.");
+        if (await IdentityForWriteAsync(ct) != connected)
+            throw new InvalidDataException("Во время проверки изменился модем или его загрузка.");
+
+        var directory = Path.Combine(storageRoot, "IMEIResults");
+        Directory.CreateDirectory(directory);
+        var archive = Path.Combine(directory, pending.Id + ".cancelled.json");
+        if (File.Exists(archive)) throw new IOException("Архив операции с этим ID уже существует.");
+        if (pending.Phase != "prepared")
+        {
+            if (!originalOnDisk)
+            {
+                pending = pending with { CancellationRequested = true, ConfigMutationStartedAt = DateTimeOffset.UtcNow };
+                await SaveJson(Pending, pending, ct);
+                await Helper("zte_config", "--restore-original-config", configPlan, ct);
+            }
+            await Helper("zte_config", "--check-original", configPlan, ct);
+            if (await IdentityForWriteAsync(ct) != connected)
+                throw new InvalidDataException("Во время проверки изменился модем или его загрузка.");
+            if (pending.CancelBootBefore is null)
+            {
+                pending = pending with { CancellationRequested = true, CancelBootBefore = connected.BootId, ConfigMutationStartedAt = null };
+                await SaveJson(Pending, pending, ct);
+            }
+            if (connected.BootId == pending.CancelBootBefore)
+                connected = await RebootAsync(connected.BootId, pending.Identity, ct);
+        }
+        var state = await InspectCoreAsync(connected, ct);
+        await Helper("zte_config", "--check-original", configPlan, ct);
+        if (!PairEqual(state.Nv, original) || await IdentityForWriteAsync(ct) != connected)
+            throw new InvalidDataException("Отмена остановлена. Состояние модема изменилось при проверке.");
+        File.Move(Pending, archive);
+        return state;
     }
 
     private static void CheckKnownPair(byte[][] current, byte[][] original, byte[][] desired)

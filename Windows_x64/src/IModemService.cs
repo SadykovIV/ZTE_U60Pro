@@ -25,6 +25,7 @@ public enum ModemOperation
     CreateImeiBackup,
     ApplyImei,
     ResumeImei,
+    CancelImei,
     RestoreImeiBackup,
     RefreshTtl,
     ApplyTtl,

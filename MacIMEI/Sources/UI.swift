@@ -921,6 +921,10 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            Button(L10n.text("Отменить операцию IMEI"), action: model.cancelIMEI)
+                .buttonStyle(StudioButtonStyle())
+                .disabled(model.busy)
+                .help(L10n.text("До записи NV можно восстановить исходный config. Модем может перезагрузиться."))
             Button(action: model.resume) {
                 Label(L10n.text("Продолжить"), systemImage: "play.fill")
             }

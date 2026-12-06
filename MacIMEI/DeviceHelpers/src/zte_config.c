@@ -232,20 +232,24 @@ static int close_file(void) {
     if(okay) file_fd=-1;
     return okay;
 }
+/* EFS may add group-read to the B31 live file at boot. All other
+ * measured permissions must survive staging and replacement exactly. */
+static uint32_t staging_mode(uint32_t live_mode) {
+    switch(live_mode) {
+        case 0x8d00: case 0x8d20: return 0xd00;
+        case 0x81a4: case 0x8cf0: case 0x8cd0: return live_mode & 07777u;
+        default: return 0;
+    }
+}
 static int read_file(int ix,uint8_t out[CONFIG_SIZE]) {
     struct file_stat st,after;
     if(stat_path(ix,&st)!=1) return 0;
-    /* B31 boot restored exact original bytes with S_IRGRP (0040=0x20)
-     * added. Accept only these two observed live modes; owned staging
-     * files still require the exact create mode verified by the probe. */
-    /* EFS STAT exposes mode,size,nlink,atime,mtime,ctime (no uid/gid).
-     * B04 has regular 0644 config. Preserve that exact mode on both owned
-     * staging files; never convert it to B31's special 06400 mode. */
     if(ix==0&&!config_mode) {
-        if(st.mode!=0x8d00&&st.mode!=0x8d20&&st.mode!=0x81a4) return 0;
-        config_mode=st.mode;create_mode=st.mode==0x81a4?0x1a4:0xd00;
+        create_mode=staging_mode(st.mode);
+        if(!create_mode) return 0;
+        config_mode=st.mode;
     }
-    int mode_ok=ix==0 ? (config_mode==0x81a4 ? st.mode==0x81a4 : st.mode==0x8d00||st.mode==0x8d20) : st.mode==(0x8000|create_mode);
+    int mode_ok=ix==0 ? staging_mode(st.mode)==create_mode : st.mode==(0x8000|create_mode);
     if(!mode_ok||st.size!=CONFIG_SIZE||st.nlink!=1||!open_path(ix,0)) return 0;
     int okay=1;
     for(uint32_t off=0;off<CONFIG_SIZE;) {
@@ -374,7 +378,9 @@ static int run_operation(int check_only) {
     struct file_stat st;
     if(!read_file(0,actual)) goto finish;
     if(check_only) {
-        target_verified=!memcmp(actual,after_bytes,CONFIG_SIZE);
+        /* A surviving sibling may belong to an unfinished operation. A clean
+         * receipt must never silently release ownership of it. */
+        target_verified=!memcmp(actual,after_bytes,CONFIG_SIZE)&&stat_path(1,&st)==0&&stat_path(2,&st)==0;
         outcome=target_verified?0:21;goto finish;
     }
     if(!memcmp(actual,after_bytes,CONFIG_SIZE)) {

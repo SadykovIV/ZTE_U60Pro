@@ -73,6 +73,7 @@ private final class MockRemote: RemoteTransport {
     var config: Data
     var boot = testBoot
     var allowWrites = false
+    var owner: String?
     var runtimeWriteGate = false
     var autoRestoreConfigOnBoot = true
     var cidAfterFirstReboot: String?
@@ -115,7 +116,7 @@ private final class MockRemote: RemoteTransport {
         switch mode {
         case "--snapshot", "--snapshot-available", "--read-imei", "--apply-plan": expectedName = "zte_nv"
         case "--read-config": expectedName = "zte_config_read"
-        case "--enable-flag", "--restore-original-config", "--check-original": expectedName = "zte_config"
+        case "--enable-flag", "--restore-original-config", "--check-original", "--check-candidate": expectedName = "zte_config"
         default: throw TestFailure.assertion("Unknown helper mode")
         }
         try check(uploads[path] == Data(("MOCK RESOURCE " + expectedName).utf8), "Wrong or missing helper binary for mode")
@@ -170,6 +171,8 @@ private final class MockRemote: RemoteTransport {
         case "--restore-original-config":
             try check(allowWrites, "Unexpected config restore")
             config = original; configRestoreCalls += 1
+        case "--check-candidate":
+            try check(config == candidate, "Candidate config was not staged")
         case "--check-original":
             try check(config == original, "Final config was not restored")
             configCheckCalls += 1
@@ -181,6 +184,7 @@ private final class MockRemote: RemoteTransport {
     func run(_ command: String, input: Data?, timeout: TimeInterval) throws -> CommandResult {
         commands.append(command)
         if command.contains("device_reboot") {
+            owner = nil
             rebootCommands.append(command)
             if activateOnBoot { inactiveSecondary = false }
             try check(allowWrites, "Unexpected reboot attempt")
@@ -200,7 +204,17 @@ private final class MockRemote: RemoteTransport {
         if command == AccessIdentity.command || command.hasPrefix("sha256sum /firmware/image/modem.b16 ") {
             return output("\(firmwareHash)  /firmware/image/modem.b16\n\(routerHash)  /usr/bin/diag-router\n\(cid)\n\(boot)\n")
         }
-        if command.contains("/tmp/zte-imei-app.lock") { return output("") }
+        if command.hasPrefix("umask 077; if mkdir /tmp/zte-imei-app.lock") {
+            guard let token = try captures("printf '%s' '([^']+)'", command)?.first else { throw TestFailure.assertion("Missing lock token") }
+            if let owner, owner != token { return CommandResult(status: 73, stdout: Data(), stderr: Data()) }
+            owner = token
+            return output("")
+        }
+        if command.hasPrefix("test "), command.contains("/tmp/zte-imei-app.lock/owner") {
+            guard let owner, command.contains("'" + owner + "'") else { return CommandResult(status: 1, stdout: Data(), stderr: Data()) }
+            self.owner = nil
+            return output("")
+        }
         if command.hasPrefix("umask 077; mkdir '/tmp/zte-imei-") { return output("") }
         if let paths = try captures("^umask 077; cat > '([^']+)'", command), let input {
             let path = paths[0]
@@ -269,6 +283,11 @@ private final class EngineFixture {
         return url
     }
 
+    func settlePreviousWrite() throws {
+        var journal = try readJSON(Transaction.self, engine.pendingURL)
+        journal.writeStartedAt = Date().addingTimeInterval(-300)
+        try saveJSON(journal, engine.pendingURL)
+    }
     func transaction(backup: URL, desired: [Data], cid: String = testCID) throws {
         let transaction = Transaction(schema: desired.count == 1 ? 2 : 1, id: UUID().uuidString.lowercased(), backupID: backup.lastPathComponent,
             identity: Identity(cid: cid, firmwareHash: ModemEngine.firmwareHash), targetHex: desired.map(\.hex),
@@ -471,6 +490,55 @@ struct AppTests {
             try check(fixture.remote.snapshotCalls == 0, "A helper ran on unknown firmware")
             try fixture.remote.assertNoPersistentWrites()
         }
+        tests.run("Recovery: prepared journal is archived byte-for-byte, backup and foreign lock survive") {
+            let fixture = try EngineFixture(config: config), engine = fixture.engine
+            let backup = try fixture.backup()
+            let original = sampleRecords()
+            let desired = [try IMEI.encode("353490068701230", preserving: original[0]), try IMEI.encode("353490068701248", preserving: original[1])]
+            try fixture.transaction(backup: backup, desired: desired)
+            let bytes = try Data(contentsOf: engine.pendingURL)
+            fixture.remote.owner = UUID().uuidString
+            let foreign = fixture.remote.owner
+            try rejects("занят другой") { _ = try engine.locked { try engine.resume(cancel: true) } }
+            try check(try Data(contentsOf: engine.pendingURL) == bytes && fixture.remote.owner == foreign, "Foreign lock or journal lost")
+            fixture.remote.owner = nil
+            let originalToken = try Data(contentsOf: engine.tokenURL)
+            try savePrivate(Data("{}".utf8), engine.tokenURL)
+            try rejects { _ = try engine.locked { try engine.resume(cancel: true) } }
+            try check(try Data(contentsOf: engine.tokenURL) == Data("{}".utf8), "Damaged token silently replaced")
+            try savePrivate(originalToken, engine.tokenURL)
+            let result = try engine.locked { try engine.resume(cancel: true) }
+            let id = try JSONDecoder().decode(Transaction.self, from: bytes).id
+            let archive = engine.root.appendingPathComponent("IMEIResults/" + id + ".cancelled.json")
+            try check(try Data(contentsOf: archive) == bytes && !engine.fm.fileExists(atPath: engine.pendingURL.path) && result.records == original, "Cancellation destroyed the journal")
+            try check(try engine.loadBackup(backup).1 == original && fixture.remote.owner == nil, "Backup or lock retained incorrectly")
+            try fixture.remote.assertNoPersistentWrites()
+        }
+        tests.run("Recovery: reconnect after normalized config never re-arms; cancellation boots original protection") {
+            let fixture = try EngineFixture(config: config), engine = fixture.engine
+            let original = sampleRecords(), backup = try fixture.backup()
+            let desired = [try IMEI.encode("353490068701230", preserving: original[0]), try IMEI.encode("353490068701248", preserving: original[1])]
+            try fixture.transaction(backup: backup, desired: desired)
+            var t = try readJSON(Transaction.self, engine.pendingURL)
+            t.phase = "rebooting-to-enable"; t.enableBootBefore = UUID().uuidString.lowercased()
+            try saveJSON(t, engine.pendingURL)
+            fixture.remote.allowWrites = true; fixture.remote.runtimeWriteGate = true
+            for _ in 0..<2 {
+                try rejects("разрешение записи") { _ = try engine.locked { try engine.resume() } }
+            }
+            try check(fixture.remote.configEnableCalls == 0 && fixture.remote.nvApplyCalls == 0 && fixture.remote.owner != nil, "Reconnect rearmed permission or released ownership")
+            let state = try engine.locked { try engine.resume(cancel: true) }
+            try check(state.records == original && !fixture.remote.runtimeWriteGate && fixture.remote.rebootCommands.count == 1 &&
+                      fixture.remote.configRestoreCalls == 0 && fixture.remote.nvApplyCalls == 0, "Original protection not confirmed")
+        }
+        tests.run("Local lock: second entry preserves the first descriptor") {
+            let fixture = try EngineFixture(config: config), engine = fixture.engine
+            try engine.locked {
+                let descriptor = engine.lockFD
+                try rejects("Другая копия") { _ = try engine.locked { true } }
+                try check(engine.lockFD == descriptor && descriptor >= 0, "Active lock descriptor lost")
+            }
+        }
         tests.run("Engine: invalid target IMEI refuses before config write") {
             let fixture = try EngineFixture(config: config)
             try rejects("контрольную цифру") { _ = try fixture.engine.locked { try fixture.engine.begin(targets: ["353490068701223", "353490068701230"]) } }
@@ -571,7 +639,7 @@ struct AppTests {
             try check(final.boot != testBoot && final.boot == fixture.remote.boot, "Final boot not verified")
             try check(fixture.remote.rebootCommands.count == 2, "Workflow did not perform exactly two reboots")
             try check(fixture.remote.nvApplyCalls == 1, "Pair was written more or fewer than once")
-            try check(fixture.remote.configEnableCalls == 1 && fixture.remote.configRestoreCalls == 1 && fixture.remote.configCheckCalls == 1, "Config sequence incomplete")
+            try check(fixture.remote.configEnableCalls == 1 && fixture.remote.configRestoreCalls == 1 && fixture.remote.configCheckCalls == 2, "Config sequence incomplete")
             try check(fixture.remote.observedAutomaticConfigRestore, "Mock did not exercise B31 automatic config restoration")
             try check(fixture.remote.config == config && !fixture.remote.runtimeWriteGate, "Final boot did not load original protection state")
             try check(fixture.remote.uploads.isEmpty, "Uploaded helper or plan was not cleaned up")
@@ -599,6 +667,9 @@ struct AppTests {
             // A fresh engine instance represents reopening the application after process loss.
             let reopened = try ModemEngine(root: fixture.engine.root, resources: fixture.engine.resources,
                 connection: fixture.connection, transport: fixture.remote)
+            try rejects("270") { _ = try reopened.locked { try reopened.resume() } }
+            try rejects("уже началась") { _ = try reopened.locked { try reopened.resume(cancel: true) } }
+            try fixture.settlePreviousWrite()
             let final = try reopened.locked { try reopened.resume() }
             try check(final.imeis == targets, "Resumed final pair mismatch")
             try check(fixture.remote.nvApplyCalls == 1 && fixture.remote.configEnableCalls == 1, "Resume repeated NV write or permission enable")
@@ -639,6 +710,7 @@ struct AppTests {
             let fixture = try EngineFixture(config: config)
             fixture.remote.inactiveSecondary = true; fixture.remote.allowWrites = true; fixture.remote.failAfterNVWriteOnce = true
             try rejects("Инструмент zte_nv остановился") { _ = try fixture.engine.locked { try fixture.engine.begin(targets: ["353490068701230"]) } }
+            try fixture.settlePreviousWrite()
             let final = try fixture.engine.locked { try fixture.engine.resume() }
             try check(final.imeis.count == 1 && fixture.remote.nvApplyCalls == 1, "Single resume repeated NV write")
         }

@@ -1,4 +1,13 @@
 {
+  "Отменить операцию IMEI": "Cancel IMEI operation",
+  "До записи NV можно восстановить исходный config. Модем может перезагрузиться.": "Before NV writing begins, you can restore the original configuration. The modem may restart.",
+  "Операция IMEI отменена. Журнал и резервная копия сохранены.": "IMEI operation cancelled. The journal and backup have been preserved.",
+  "После перезагрузки разрешение записи не подтверждено. До начала записи NV доступна отмена.": "Write permission could not be confirmed after reboot. You can cancel if NV writing has not started.",
+  "Отмена уже начата. Выберите «Отменить операцию IMEI».": "Cancellation has started. Select Cancel IMEI operation to finish.",
+  "Запись NV уже началась. Выберите «Продолжить».": "NV writing has already started. Select Resume.",
+  "Отмена остановлена. Исходные NV и IMEI модема должны совпадать с бэкапом.": "Cancellation stopped. The modem NV records and IMEI must match the backup.",
+  "Архив операции с этим ID уже существует.": "An archived journal already exists for this operation.",
+  "Предыдущая команда могла ещё выполняться. Дождитесь 270 секунд и повторите проверку.": "The previous command may still be running. Wait 270 seconds and check again.",
   "Сначала проверьте журнал переключения ADB. Формат журнала повреждён.": "Check the ADB transition journal. Its format is invalid.",
   "Сохранённая версия": "Saved version",
   "Команда SSH": "SSH command",

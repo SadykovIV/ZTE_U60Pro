@@ -17,7 +17,10 @@ try
     await B04Read(Path.Combine(temporary, "b04"));
     await PendingDiagnosticAdb(Path.Combine(temporary, "diagnostic-adb"));
     await SingleWorkflow(Path.Combine(temporary, "single"));
-    Console.WriteLine("IMEI transaction fixtures: 8 groups passed");
+    await NormalizedConfig(Path.Combine(temporary, "normalized"));
+    await CancelRecovery(Path.Combine(temporary, "cancel"));
+    await ConcurrentOwnership(Path.Combine(temporary, "owner"));
+    Console.WriteLine("IMEI transaction fixtures: 11 groups passed");
 }
 finally { Directory.Delete(temporary, recursive: true); }
 
@@ -68,6 +71,7 @@ static async Task InterruptedWrite(string root)
     var first = Imei(200); var second = ImeiCodec.Second(first);
     await Throws<TimeoutException>(() => engine.ApplyAsync(first, second));
     Assert(engine.HasPendingTransaction && modem.WriteCalls == 1, "ambiguous write persisted");
+    await Throws<InvalidOperationException>(() => engine.CancelAsync());
     await Throws<InvalidOperationException>(() => engine.ResumeAsync());
     Assert(modem.WriteCalls == 1, "immediate resume did not repeat write");
     Age(storage, p => p with { WriteStartedAt = DateTimeOffset.UtcNow.AddSeconds(-200) });
@@ -204,6 +208,79 @@ static async Task SingleWorkflow(string root)
     Console.WriteLine("PASS single backup/apply/restore, actual B28/B04 contracts, no duplication, acklost resume, topology drift");
 }
 
+static async Task NormalizedConfig(string root)
+{
+    var (engine, modem, storage) = Make(root);
+    modem.NormalizeConfig = true;
+    var first = Imei(200);
+    await Throws<InvalidDataException>(() => engine.ApplyAsync(first, ImeiCodec.Second(first)));
+    var path = Path.Combine(storage, "imei-pending.json");
+    var journal = File.ReadAllBytes(path);
+    await Throws<InvalidDataException>(() => engine.ResumeAsync());
+    Assert(journal.SequenceEqual(File.ReadAllBytes(path)) && modem.EnableCalls == 1 && modem.WriteCalls == 0 &&
+        modem.Reboots == 1, "retry used the wrong enable boot");
+    Console.WriteLine("PASS normalized config refuses NV across retry; journal preserved");
+}
+
+static async Task CancelRecovery(string root)
+{
+    var (engine, modem, storage) = Make(root);
+    modem.FailEnableOnce = true;
+    var first = Imei(200);
+    await Throws<TimeoutException>(() => engine.ApplyAsync(first, ImeiCodec.Second(first)));
+    var path = Path.Combine(storage, "imei-pending.json");
+    var contents = File.ReadAllBytes(path);
+    await Throws<InvalidOperationException>(() => engine.CancelAsync());
+    Assert(File.ReadAllBytes(path).SequenceEqual(contents) && modem.WriteCalls == 0, "uncertain operation archived");
+    Age(storage, p => p with { ConfigMutationStartedAt = DateTimeOffset.UtcNow.AddMinutes(-10) });
+    var owner = modem.Owner;
+    modem.Owner = Guid.NewGuid().ToString();
+    await Throws<InvalidOperationException>(() => engine.CancelAsync());
+    Assert(modem.Owner != owner && File.Exists(Path.Combine(storage, "imei-lock.json")) && File.Exists(path), "foreign lock removed");
+    modem.Owner = owner;
+    var original = modem.Nv[0].ToArray();
+    modem.Nv[0][127] ^= 1;
+    await Throws<InvalidDataException>(() => engine.CancelAsync());
+    modem.Nv[0] = original;
+    var pending = JsonSerializer.Deserialize<ImeiPending>(File.ReadAllBytes(path))!;
+    var archive = Path.Combine(storage, "IMEIResults", pending.Id + ".cancelled.json");
+    Directory.CreateDirectory(Path.GetDirectoryName(archive)!); File.WriteAllText(archive, "previous archive");
+    await Throws<IOException>(() => engine.CancelAsync());
+    Assert(File.Exists(path) && File.ReadAllText(archive) == "previous archive", "archive collision lost evidence");
+    File.Delete(archive);
+    modem.FailRestoreOnce = true;
+    await Throws<TimeoutException>(() => engine.CancelAsync());
+    await Throws<InvalidOperationException>(() => engine.ResumeAsync());
+    await Throws<InvalidOperationException>(() => engine.CancelAsync());
+    Age(storage, p => p with { ConfigMutationStartedAt = DateTimeOffset.UtcNow.AddMinutes(-10) });
+    var reopened = new ImeiEngine(modem, storage, Path.Combine(root, "Resources"));
+    var state = await reopened.CancelAsync();
+    var saved = JsonSerializer.Deserialize<ImeiPending>(File.ReadAllBytes(archive))!;
+    Assert(!File.Exists(path) && !File.Exists(Path.Combine(storage,"imei-lock.json")) && modem.Owner is null &&
+        saved.BackupId == pending.BackupId && saved.TargetHex.SequenceEqual(pending.TargetHex) &&
+        File.Exists(Path.Combine(storage, "Backups","IMEI", saved.BackupId, "manifest.json")) &&
+        modem.WriteCalls == 0 && modem.RestoreCalls == 1 && modem.Reboots == 1 &&
+        modem.Config.SequenceEqual(modem.OriginalConfig) && state.Nv[0].SequenceEqual(original), "cancel recovery lost state or retried a mutation");
+    Console.WriteLine("PASS cancel across foreign owner, changed NV, archive collision, lost SSH and restart");
+}
+
+static async Task ConcurrentOwnership(string root)
+{
+    var (engine, modem, _) = Make(root);
+    var hold = new TaskCompletionSource<RemoteResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+    modem.HoldSnapshot = hold;
+    var first = engine.InspectAsync();
+    await modem.SnapshotEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var owner = modem.Owner;
+    await Throws<InvalidOperationException>(() => engine.InspectAsync());
+    Assert(owner != null && modem.Owner == owner, "second caller released the active lock");
+    hold.SetResult(new RemoteResult(1, [], []));
+    await Throws<IOException>(() => first);
+    _ = await engine.InspectAsync();
+    Assert(modem.Owner is null, "lock retained after finished read");
+    Console.WriteLine("PASS concurrent operations preserve the actual owner");
+}
+
 static void Age(string storage, Func<ImeiPending, ImeiPending> edit)
 {
     var path = Path.Combine(storage, "imei-pending.json");
@@ -240,7 +317,11 @@ namespace ZteImeiStudio.Transport
         private readonly bool _unreviewed;
         private readonly bool _unreviewedRouter;
         private string _boot = Guid.NewGuid().ToString();
-        private string? _owner;
+        public string? Owner { get; set; }
+        public bool NormalizeConfig { get; set; }
+        public int Reboots { get; private set; }
+        public TaskCompletionSource<RemoteResult>? HoldSnapshot { get; set; }
+        public TaskCompletionSource SnapshotEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private byte[]? _plan;
         public byte[][] Nv { get; set; }
         public bool ActivateOnBoot { get; set; }
@@ -280,17 +361,17 @@ namespace ZteImeiStudio.Transport
             if (command.StartsWith("umask 077; if mkdir /tmp/zte-imei-app.lock", StringComparison.Ordinal))
             {
                 var token = Regex.Match(command, "printf '%s' '([^']+)'").Groups[1].Value;
-                if (_owner is not null && _owner != token) return Task.FromResult(new RemoteResult(1, [], []));
-                _owner = token; return Output("");
+                if (Owner is not null && Owner != token) return Task.FromResult(new RemoteResult(73, [], []));
+                Owner = token; return Output("");
             }
             if (command.StartsWith("test \"$(cat /tmp/zte-imei-app.lock/owner", StringComparison.Ordinal))
             {
-                if (_owner is null || !command.Contains("'" + _owner + "'", StringComparison.Ordinal))
+                if (Owner is null || !command.Contains("'" + Owner + "'", StringComparison.Ordinal))
                     return Task.FromResult(new RemoteResult(1, [], []));
-                _owner = null; return Output("");
+                Owner = null; return Output("");
             }
             if (command.StartsWith("ubus call zwrt_mc.device.manager device_reboot", StringComparison.Ordinal))
-            { _boot = Guid.NewGuid().ToString(); _owner = null; if (ActivateOnBoot && Nv.Length == 1) Nv = [Nv[0], NewNv("004400000001016", 1)]; return Output(""); }
+            { Reboots++; if (NormalizeConfig) Config = OriginalConfig.ToArray(); _boot = Guid.NewGuid().ToString(); Owner = null; if (ActivateOnBoot && Nv.Length == 1) Nv = [Nv[0], NewNv("004400000001016", 1)]; return Output(""); }
             if (command.StartsWith("ubus call zwrt_zte_mdm.api get_imei", StringComparison.Ordinal))
                 return Output(JsonSerializer.Serialize(new { imei = Imeis()[command.EndsWith("get_imei2", StringComparison.Ordinal) ? 1 : 0] }));
             if (command.StartsWith("umask 077; mkdir '/tmp/zte-imei-", StringComparison.Ordinal) ||
@@ -304,7 +385,15 @@ namespace ZteImeiStudio.Transport
                 return Output(VerifiedHash.Sha256(stdin) + "  " + path + "\n");
             }
             if (command.Contains("'--snapshot-available'", StringComparison.Ordinal))
+            {
+                if (HoldSnapshot is { } held)
+                {
+                    HoldSnapshot = null;
+                    SnapshotEntered.SetResult();
+                    return held.Task;
+                }
                 return Output(SnapshotOverride ?? (string.Concat(Nv.Select((value,index) => $"APP_NV index={index} data={Convert.ToHexString(value)}\n")) + $"APP_NV_TOPOLOGY count={Nv.Length} secondary={(Nv.Length == 1 ? "not-active-status5" : "active")}\n"));
+            }
             if (command.Contains("'--read-config'", StringComparison.Ordinal))
                 return Output($"EFS_DATA_HEX offset=0 length={Config.Length} data={Convert.ToHexString(Config)}\n" +
                     "EFS_FILE_COMPLETE path=/config length=15073 sha256=fixture\n");
@@ -332,6 +421,9 @@ namespace ZteImeiStudio.Transport
                 if (FailRestoreOnce) { FailRestoreOnce = false; throw new TimeoutException("Ambiguous fixture config restore."); }
                 return Output("CONFIG_TARGET_VERIFIED\n");
             }
+            if (command.Contains("'--check-candidate'", StringComparison.Ordinal))
+                return Config.SequenceEqual(_plan![ConfigCodec.Length..]) ? Output("CONFIG_TARGET_VERIFIED\n") :
+                    Task.FromResult(new RemoteResult(1, [], Encoding.UTF8.GetBytes("candidate mismatch")));
             if (command.Contains("'--check-original'", StringComparison.Ordinal))
                 return Config.SequenceEqual(_plan![..ConfigCodec.Length]) ? Output("CONFIG_TARGET_VERIFIED\n") :
                     Task.FromResult(new RemoteResult(1, [], Encoding.UTF8.GetBytes("config mismatch")));

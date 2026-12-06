@@ -78,6 +78,9 @@ def vpnctl_metadata(root):
 def desktop_build_identity(root, version, controller):
     """Bind packaging inputs to build hashes without treating Git HEAD as a build ID."""
     manifests = {}
+    helper_pins = json.loads((root / 'Windows_x64/Resources/Helpers/helpers.json').read_text())
+    if set(helper_pins) != {'zte_nv', 'zte_config', 'zte_config_read'}:
+        raise SystemExit('Incorrect set of packaged IMEI helpers')
     for app, filename in [('MacIMEI', 'build-manifest.json'), ('Windows_x64', f'windows-{version}-build-manifest.json')]:
         base = root / app
         path = base / 'dist' / filename
@@ -104,6 +107,10 @@ def desktop_build_identity(root, version, controller):
             raise SystemExit('Desktop ZIP differs from build manifest: ' + app)
         if resources.get('VPN/vpnctl') != controller['sha256'] or resources.get('Esim/eSIM-sources.tar.gz') != controller['correspondingSourceArchiveSha256']:
             raise SystemExit('Desktop VPN/source resources differ from release inputs: ' + app)
+        for name, digest in helper_pins.items():
+            key = name if app == 'MacIMEI' else 'Helpers/' + name
+            if resources.get(key) != digest or sha(root / 'MacIMEI/DeviceHelpers/bin' / name) != digest:
+                raise SystemExit('Packaged IMEI helper differs from the shared build: ' + key)
         manifests[app] = sha(path)
     try:
         head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, stderr=subprocess.DEVNULL, text=True).strip()
@@ -272,9 +279,7 @@ paths = ['MacIMEI/Resources/Onboarding/adb', *support_paths]
 for base in ['MacIMEI/Resources', 'Windows_x64/Resources']:
     paths.extend(f'{base}/{relative}' for relative in common)
     paths.extend(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / base / 'AgentDashboard/assets').glob('*')) if path.is_file())
-for name in ['zte_nv', 'zte_config', 'zte_config_read']:
-    paths.extend([f'MacIMEI/DeviceHelpers/bin/{name}', f'Windows_x64/Resources/Helpers/{name}'])
-paths.extend(['MacIMEI/DeviceHelpers/bin/manifest.json', 'ModemAgent/agent/resources/esim/bridge',
+paths.extend(['ModemAgent/agent/resources/esim/bridge',
               'ModemAgent/agent/resources/esim/lpac'])
 paths.extend(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / 'Windows_x64/Resources/Tools').rglob('*'))
              if path.is_file() and path.suffix.lower() in ('.exe', '.dll'))

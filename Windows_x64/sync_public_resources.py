@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
+import sys
 
 WINDOWS = Path(__file__).resolve().parent
 ROOT = WINDOWS.parent
@@ -116,6 +118,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true', help='Verify mirrored resources and compiled pins without edits')
     args = parser.parse_args()
+    subprocess.run([sys.executable, ROOT / "MacIMEI/DeviceHelpers/build.py", "--check"], check=True)
     swift_current, upgrade_hashes = swift_agent_upgrade_hashes((ROOT / 'MacIMEI/Sources/BundledAgent.swift').read_text())
     vpn_current, vpn_hashes = swift_hash_registry((ROOT / 'MacIMEI/Sources/VPNSettings.swift').read_text(), 'helperHash', 'supportedStatusHashes')
     synchronize_agent_access_registry(ROOT, check=args.check)

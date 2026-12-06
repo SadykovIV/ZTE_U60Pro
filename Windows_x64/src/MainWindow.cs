@@ -889,7 +889,9 @@ public sealed partial class MainWindow : Window
                     ("Создать бэкап IMEI", ModemOperation.CreateImeiBackup, null)));
                 panel.Children.Add(ActionButton("Продолжить незавершённую операцию", async () =>
                     await ExecuteAsync(ModemOperation.ResumeImei, (string[]?)null), false));
-                panel.Children.Add(Muted("Используйте эту кнопку после прерванной записи или перезагрузки. Повторная запись проверяет журнал, NV и config."));
+                panel.Children.Add(ActionButton("Отменить операцию IMEI", async () =>
+                    await ExecuteAsync(ModemOperation.CancelImei, (string[]?)null), false));
+                panel.Children.Add(Muted("До записи NV можно восстановить исходный config. Модем может перезагрузиться."));
             });
             AddCard("Новые IMEI", "Прочитайте IMEI: программа определит одну или две активные записи NV550. Перед записью создаётся проверенный бэкап.", panel =>
             {

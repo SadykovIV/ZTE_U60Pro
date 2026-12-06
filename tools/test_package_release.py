@@ -51,6 +51,14 @@ class ReleaseIdentityTests(unittest.TestCase):
                     'zip_sha256': self.digest(b'fixture Mac ZIP'), 'bundle_resources_sha256': resources}
         self.win = {'version': '1.25', 'sources': {'src/Main.cs': self.digest(b'// fixture C#\n')},
                     'zip': {'sha256': self.digest(b'fixture Windows ZIP')}, 'resources': copy.deepcopy(resources)}
+        helpers = {}
+        for name in ('zte_nv', 'zte_config', 'zte_config_read'):
+            data = ('fixture ' + name).encode()
+            self.put('MacIMEI/DeviceHelpers/bin/' + name, data)
+            helpers[name] = self.digest(data)
+            self.mac['bundle_resources_sha256'][name] = helpers[name]
+            self.win['resources']['Helpers/' + name] = helpers[name]
+        self.put_json('Windows_x64/Resources/Helpers/helpers.json', helpers)
         self.save_manifests()
 
     def digest(self, data): return hashlib.sha256(data).hexdigest()
@@ -70,6 +78,12 @@ class ReleaseIdentityTests(unittest.TestCase):
     def identity(self):
         with patch.object(NS['subprocess'], 'check_output', side_effect=['a'*40, b' M dirty-source\n']):
             return NS['desktop_build_identity'](self.root, '1.25', self.controller())
+
+    def test_different_packaged_imei_helper_is_rejected(self):
+        self.win['resources']['Helpers/zte_config'] = self.digest(b'old helper')
+        self.save_manifests()
+        with self.assertRaisesRegex(SystemExit, 'IMEI helper'):
+            self.identity()
 
     def test_cargo_version_and_hash_inputs_not_hardcoded(self):
         result=self.controller(); self.assertEqual(result['version'], '1.4.1')

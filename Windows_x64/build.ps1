@@ -72,8 +72,14 @@ foreach ($relative in $requiredResources) {
 }
 
 # Validate pinned resource inputs before compiling or publishing.
-foreach ($pinFile in Get-ChildItem -LiteralPath $resourceRoot -Filter 'SHA256.json' -File -Recurse) {
+$helperManifest = Get-Item -LiteralPath (Join-Path $resourceRoot 'Helpers/helpers.json')
+$manifests = @(Get-ChildItem -LiteralPath $resourceRoot -Filter 'SHA256.json' -File -Recurse) + @($helperManifest)
+foreach ($pinFile in $manifests) {
     $pins = Get-Content -LiteralPath $pinFile.FullName -Raw | ConvertFrom-Json
+    if ($pinFile.FullName -eq $helperManifest.FullName -and
+        (Compare-Object @('zte_nv', 'zte_config', 'zte_config_read') @($pins.PSObject.Properties.Name))) {
+        throw 'Incorrect set of IMEI helpers.'
+    }
     foreach ($entry in $pins.PSObject.Properties) {
         if ($entry.Value -isnot [string] -or $entry.Value -notmatch '^[0-9a-f]{64}$' -or $entry.Name -match '(^/|\\|(^|/)\.\.(/|$))') { throw 'Malformed resource manifest.' }
         $pinnedPath = Join-Path $pinFile.DirectoryName $entry.Name

@@ -260,7 +260,7 @@ final class DeviceBackups {
         let store = Self.rootURL(engine.root); try Self.directory(store, create: true)
         let identity = try engine.diagnosticIdentity()
         try require(Self.supportsIdentity(identity.0, kind: kind), "Для копии модемных разделов нужна прошивка с проверенной разметкой")
-        try engine.acquireRemoteLock()
+        try engine.acquireRemoteLock(readOnly: true)
         let source = try Self.smallFile(engine.resources.appendingPathComponent("DeviceBackups/reader.sh"), maximum: 65536, publicResource: true)
         try require(digest(source) == Self.readerHash, "Повреждён встроенный инструмент резервного копирования")
         let id = UUID().uuidString.lowercased(), stage = "/tmp/zte-device-backup-" + id

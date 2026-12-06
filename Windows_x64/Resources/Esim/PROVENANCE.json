@@ -63,7 +63,7 @@
     "sha256": "0337b3e6e9f2b4715554e3574f5e1a758ebeedc069a84606ee61b681892e8b4c"
   },
   "source_archive_files": 527,
-  "source_archive_sha256": "d519e99a28e9941e205d1700bdc4df249a1edca3d30a797c8ce6f908f97a2470",
+  "source_archive_sha256": "2cf43f69b6698d92413112b5fd181d0b107701477097e9ca7f9468a586fa21da",
   "gsma_pem_sha256": "7364a2ac4d2b5f77c1b83ee7e1c535e8fc806c67ee42e73ad97c35464d203477",
   "gsma_roots": [
     {

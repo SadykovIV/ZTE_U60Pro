@@ -81,10 +81,11 @@ final class ModemEngine: @unchecked Sendable {
                                                operationID: logDirectory.lastPathComponent, endpoint: connection.host + ":" + connection.port)
     }
     func locked<T>(_ body: () throws -> T) throws -> T {
-        lockFD = open(root.appendingPathComponent("operation.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
-        try require(lockFD >= 0, "Не удалось открыть локальную блокировку")
-        guard flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { close(lockFD); lockFD = -1; throw IMEIError.message("Другая копия приложения уже выполняет операцию") }
-        defer { releaseRemoteLock(); flock(lockFD, LOCK_UN); close(lockFD); lockFD = -1 }
+        let fd = open(root.appendingPathComponent("operation.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
+        try require(fd >= 0, "Не удалось открыть локальную блокировку")
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); throw IMEIError.message("Другая копия приложения уже выполняет операцию") }
+        lockFD = fd
+        defer { releaseRemoteLock(); lockFD = -1; flock(fd, LOCK_UN); close(fd) }
         let journal = try ActivityJournal(root: root)
         do {
             let value = try body()
@@ -106,6 +107,8 @@ final class ModemEngine: @unchecked Sendable {
     func text(_ command: String) throws -> String { String(decoding: try remote(command), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
     var tokenURL: URL { root.appendingPathComponent("device-lock.json") }
     var coreReplacementID: String?
+    private var recoveringIMEI = false
+    private var temporaryReadLock = false
     func reconcileADBPendingIfNeeded() throws {
         let pending = root.appendingPathComponent("adb-toggle-pending.json")
         guard fm.fileExists(atPath: pending.path) else { return }
@@ -114,7 +117,9 @@ final class ModemEngine: @unchecked Sendable {
         _ = try ADBControlManager(engine: self).status()
         try require(!fm.fileExists(atPath: pending.path), "Сначала проверьте незавершённое переключение ADB")
     }
-    func acquireRemoteLock(allowSystemRestore: Bool = false) throws {
+    func acquireRemoteLock(allowSystemRestore: Bool = false, readOnly: Bool = false) throws {
+        let pendingIMEI = fm.fileExists(atPath: pendingURL.path)
+        try require(readOnly || recoveringIMEI || !pendingIMEI, "Сначала завершите незавершённую операцию IMEI.")
         let replacement = root.appendingPathComponent("core-replacement-pending.json")
         if fm.fileExists(atPath: replacement.path) {
             let plan = try JSONDecoder().decode(CoreReplacementPlan.self, from: DeviceBackups.smallFile(replacement, maximum: 65536))
@@ -127,20 +132,33 @@ final class ModemEngine: @unchecked Sendable {
         try require(allowSystemRestore || !SystemBackups.hasPendingRestore(root: root), "Сначала завершите восстановление полного образа модема")
         guard remoteLockToken == nil else { return }
         let endpoint = connection.host + ":" + connection.port
-        let saved = try? readJSON([String:String].self, tokenURL)
-        if let saved { try require(saved["endpoint"] == endpoint, "Сохранена блокировка другого подключения; сначала завершите его операцию") }
-        let token = saved?["token"] ?? UUID().uuidString.lowercased()
-        try require(UUID(uuidString: token) != nil, "Повреждён токен блокировки")
-        try saveJSON(["endpoint": endpoint, "token": token], tokenURL)
+        let token: String
+        let savedOwner = fm.fileExists(atPath: tokenURL.path)
+        if savedOwner {
+            let saved = try readJSON([String:String].self, tokenURL)
+            try require(saved["endpoint"] == endpoint, "Сохранена блокировка другого подключения; сначала завершите его операцию")
+            guard let existing = saved["token"], UUID(uuidString: existing) != nil else { throw IMEIError.message("Повреждён токен блокировки") }
+            token = existing
+        } else {
+            token = UUID().uuidString.lowercased()
+            try saveJSON(["endpoint": endpoint, "token": token], tokenURL)
+        }
         let path = "/tmp/zte-imei-app.lock"
-        let command = "umask 077; if mkdir " + path + " 2>/dev/null; then printf '%s' " + shellQuote(token) + " > " + path + "/owner; else test \"$(cat " + path + "/owner 2>/dev/null)\" = " + shellQuote(token) + "; fi"
-        _ = try remote(command)
+        let command = "umask 077; if mkdir " + path + " 2>/dev/null; then printf '%s' " + shellQuote(token) + " > " + path + "/owner; else owner=$(cat " + path + "/owner) || exit 1; test \"$owner\" = " + shellQuote(token) + " || exit 73; fi"
+        let result = try transport.run(command, input: nil, timeout: 30)
+        if result.status == 73 {
+            if !savedOwner && !fm.fileExists(atPath: pendingURL.path) { try fm.removeItem(at: tokenURL) }
+            throw IMEIError.message("Модем занят другой операцией. Дождитесь её окончания.")
+        }
+        try require(result.status == 0, "Не удалось подтвердить владельца блокировки модема.")
+        temporaryReadLock = readOnly && pendingIMEI && !recoveringIMEI && !savedOwner
         remoteLockToken = token
     }
     func releaseRemoteLock() {
         // A timed-out SSH command can still be finishing a raw write. Keep its
         // ownership token until the restore journal is reconciled and completed.
-        if SystemBackups.hasPendingRestore(root: root) {
+        defer { temporaryReadLock = false }
+        if SystemBackups.hasPendingRestore(root: root) || (fm.fileExists(atPath: pendingURL.path) && !temporaryReadLock) {
             remoteLockToken = nil
             return
         }
@@ -235,7 +253,7 @@ final class ModemEngine: @unchecked Sendable {
         update("Читаю доступные IMEI через DIAG и сверяю с API модема…", 0.08)
         let before = try measuredIdentity()
         try require(before.routerHash == Self.routerHash, "Чтение NV требует совместимый diag-router. Соберите данные для адаптации прошивки.")
-        try acquireRemoteLock()
+        try acquireRemoteLock(readOnly: true)
         let (primary, secondary) = try IMEIReadState.parse(helper("zte_nv", "--read-imei"))
         let expected = secondary.map { [primary, $0] } ?? [primary]
         for (index, value) in expected.enumerated() {
@@ -255,7 +273,7 @@ final class ModemEngine: @unchecked Sendable {
         let before = try measuredIdentity()
         try require(before.routerHash == Self.routerHash, "Чтение NV требует совместимый diag-router. Соберите данные для адаптации прошивки.")
         let id = before.identity, boot = before.bootID
-        try acquireRemoteLock()
+        try acquireRemoteLock(readOnly: true)
         let records = try snapshot(), imeis = try records.map(IMEI.decode)
         try require(try apiPair(count: imeis.count) == imeis, "IMEI в API и NV отличаются")
         try require(try measuredIdentity() == before, "Модем или его загрузка изменились во время чтения IMEI")
@@ -333,11 +351,33 @@ final class ModemEngine: @unchecked Sendable {
         }
         throw IMEIError.message("Перезагрузка пока не подтверждена. Дождитесь подключения и нажмите «Продолжить»; повторная запись не запускается автоматически.")
     }
-    func resume() throws -> DeviceState {
+    // Old journals predate helper start times. Their last durable checkpoint
+    // predates the uncertain command and supplies a conservative replay delay.
+    private func requireSettled(_ started: Date?) throws {
+        let checkpoint = try started ?? pendingURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        guard let checkpoint, Date().timeIntervalSince(checkpoint) >= 270 else {
+            throw IMEIError.message("Предыдущая команда могла ещё выполняться. Дождитесь 270 секунд и повторите проверку.")
+        }
+    }
+
+    func resume(cancel: Bool = false) throws -> DeviceState {
+        recoveringIMEI = true
+        defer { recoveringIMEI = false }
         var t = try readJSON(Transaction.self, pendingURL)
-        try require(((t.schema == 1 && t.targetHex.count == 2) || (t.schema == 2 && t.targetHex.count == 1)) && UUID(uuidString: t.backupID) != nil, "Повреждён журнал операции")
+        try require(((t.schema == 1 && t.targetHex.count == 2) || (t.schema == 2 && t.targetHex.count == 1)) && !t.completed && UUID(uuidString: t.backupID) != nil && UUID(uuidString: t.id) != nil &&
+                    (t.enableBootBefore == nil || t.enableBootBefore.flatMap(UUID.init(uuidString:)) != nil) &&
+                    (t.cancelBootBefore == nil || (t.cancellationRequested == true && t.cancelBootBefore.flatMap(UUID.init(uuidString:)) != nil)) &&
+                    ["prepared", "enabling", "rebooting-to-enable", "writing", "written", "restoring-config", "final-reboot"].contains(t.phase), "Повреждён журнал операции")
+        try require(cancel || t.cancellationRequested != true, "Отмена уже начата. Выберите «Отменить операцию IMEI».")
+        if !cancel && t.phase == "writing" { try requireSettled(t.writeStartedAt) }
+        if cancel {
+            try require(t.writeStartedAt == nil && ["prepared", "enabling", "rebooting-to-enable"].contains(t.phase), "Запись NV уже началась. Выберите «Продолжить».")
+        }
+        if (t.phase == "enabling" || t.phase == "restoring-config") && t.cancellationRequested != true || t.configMutationStartedAt != nil {
+            try requireSettled(t.configMutationStartedAt)
+        }
         let (m, original, config) = try loadBackup(backupsURL.appendingPathComponent(t.backupID))
-        try require(m.identity == t.identity && original.count == t.targetHex.count, "Бэкап и журнал относятся к разным устройствам")
+        try require(m.id == t.backupID && m.identity == t.identity && original.count == t.targetHex.count, "Бэкап и журнал относятся к разным устройствам")
         let initialIdentity = try imeiIdentity(); let id = initialIdentity.0; var boot = initialIdentity.1; try require(id == t.identity, "Подключён другой модем"); try acquireRemoteLock()
         let desired = try t.targetHex.map { try Data(hex: $0) }
         for i in desired.indices { _ = try IMEI.decode(desired[i]); try require(desired[i].dropFirst(9) == original[i].dropFirst(9), "Журнал изменяет посторонние байты NV") }
@@ -347,37 +387,106 @@ final class ModemEngine: @unchecked Sendable {
         try require(current.count == original.count, "Число активных NV550 изменилось")
         for i in current.indices { try require(current[i] == original[i] || current[i] == desired[i], "Текущий NV не совпал ни с исходным, ни с целевым. Операция остановлена.") }
         let diskConfig = try readConfig(); try require(diskConfig == config || diskConfig == candidate, "Config изменился посторонним образом. Операция остановлена.")
+        try require(try imeiIdentity() == initialIdentity, "Во время проверки изменился модем или его загрузка.")
+        if cancel {
+            return try cancelBeforeWrite(&t, boot: boot, current: current, original: original, config: config, diskConfig: diskConfig, plan: configPlan)
+        }
         if current != desired {
-            update("Включаю разрешение записи…", 0.35); t.phase = "enabling"; try saveJSON(t, pendingURL)
-            _ = try helper("zte_config", "--enable-flag", plan: configPlan)
-            t.phase = "rebooting-to-enable"; try saveJSON(t, pendingURL)
-            boot = try reboot(from: boot, expected: t.identity)
-            let identityAfter = try imeiIdentity(); try require(identityAfter.0 == t.identity, "После перезагрузки подключён другой модем")
-            let afterConfig = try readConfig(); try require(afterConfig == config || afterConfig == candidate, "После перезагрузки config не совпал с известным")
+            let wasWriting = t.phase == "writing"
+            try require(!["written", "restoring-config", "final-reboot"].contains(t.phase), "После подтверждённой записи NV изменился. Повторная запись запрещена.")
+            var enableBoot = t.enableBootBefore ?? boot
+            if diskConfig == config {
+                try require(!wasWriting && t.phase != "rebooting-to-enable" && (t.phase != "enabling" || enableBoot == boot), "После перезагрузки разрешение записи не подтверждено. До начала записи NV доступна отмена.")
+                enableBoot = boot
+                t.phase = "enabling"; t.configMutationStartedAt = Date(); t.enableBootBefore = boot; try saveJSON(t, pendingURL)
+                update("Включаю разрешение записи…", 0.35)
+                _ = try helper("zte_config", "--enable-flag", plan: configPlan)
+            } else {
+                try require(t.phase != "prepared", "Config изменился до начала операции.")
+            }
+            var witnessedReboot = false
+            if !wasWriting {
+                t.phase = "rebooting-to-enable"; t.enableBootBefore = enableBoot; t.configMutationStartedAt = nil; try saveJSON(t, pendingURL)
+                if boot == enableBoot {
+                    _ = try helper("zte_config", "--check-candidate", plan: configPlan)
+                    try require(try imeiIdentity() == initialIdentity, "Модем перезагрузился до подтверждения config.")
+                    boot = try reboot(from: boot, expected: t.identity)
+                    witnessedReboot = true
+                }
+            }
+            let afterConfig = try readConfig()
+            // The existing macOS transaction supports boot-consumed flags only across
+            // the verified candidate/reboot observed in this invocation.
+            try require(afterConfig == candidate || (afterConfig == config && witnessedReboot),
+                        "После перезагрузки разрешение записи не подтверждено. До начала записи NV доступна отмена.")
+            _ = try helper("zte_config", afterConfig == candidate ? "--check-candidate" : "--check-original", plan: configPlan)
             current = try snapshot()
             try require(current.count == original.count, "Число активных NV550 изменилось")
             for i in current.indices { try require(current[i] == original[i] || current[i] == desired[i], "NV изменился во время перезагрузки") }
-            let plan = (current + desired).reduce(Data(), +)
-            try savePrivate(plan, logDirectory.appendingPathComponent("nv-plan.bin"))
-            t.phase = "writing"; try saveJSON(t, pendingURL); update("Записываю активные IMEI с проверкой каждого шага…", 0.72)
-            _ = try helper("zte_nv", "--apply-plan", plan: plan)
+            try require(try imeiIdentity() == (t.identity, boot), "Во время проверки изменился модем или его загрузка.")
+            if current != desired {
+                let plan = (current + desired).reduce(Data(), +)
+                try savePrivate(plan, logDirectory.appendingPathComponent("nv-plan.bin"))
+                t.phase = "writing"; t.writeStartedAt = Date(); try saveJSON(t, pendingURL)
+                update("Записываю активные IMEI с проверкой каждого шага…", 0.72)
+                _ = try helper("zte_nv", "--apply-plan", plan: plan)
+            }
             try require(try snapshot() == desired && apiPair(count: desired.count) == desired.map(IMEI.decode), "Проверка новых IMEI не прошла")
             t.phase = "written"; try saveJSON(t, pendingURL)
+        } else {
+            try require(try apiPair(count: desired.count) == desired.map(IMEI.decode), "Текущие IMEI в API не совпадают с журналом.")
         }
         update("Проверяю исходный config и сохранность IMEI…", 0.82)
-        _ = try helper("zte_config", "--restore-original-config", plan: configPlan)
+        if t.phase != "final-reboot" {
+            t.phase = "restoring-config"; t.configMutationStartedAt = Date(); try saveJSON(t, pendingURL)
+            _ = try helper("zte_config", "--restore-original-config", plan: configPlan)
+            t.configMutationStartedAt = nil
+        }
         if t.phase != "final-reboot" || t.finalBootBefore == nil || t.finalBootBefore == boot {
             t.phase = "final-reboot"; t.finalBootBefore = boot; try saveJSON(t, pendingURL)
             boot = try reboot(from: boot, expected: t.identity)
         }
         let final = try inspect(); try require(final.identity == t.identity && final.boot != t.finalBootBefore && final.records == desired, "IMEI после заключительной перезагрузки не совпали")
         _ = try helper("zte_config", "--check-original", plan: configPlan)
+        try require(try imeiIdentity() == (final.identity, final.boot), "Во время проверки изменился модем или его загрузка.")
         t.phase = "complete"; t.completed = true
         try saveJSON(t, logDirectory.appendingPathComponent("completed.json"))
         try saveJSON(["imei1": final.imeis[0], "imei2": final.imeis.count == 2 ? final.imeis[1] : "inactive", "bootID": final.boot, "verified": "NV + API + original config after reboot"], logDirectory.appendingPathComponent("result.json"))
         try fm.removeItem(at: pendingURL)
         update("Готово. Активные IMEI подтверждены после перезагрузки.", 1)
         return final
+    }
+    private func cancelBeforeWrite(_ t: inout Transaction, boot: String, current: [Data], original: [Data],
+                                   config: Data, diskConfig: Data, plan: Data) throws -> DeviceState {
+        var boot = boot
+        try require(try current == original && apiPair(count: original.count) == original.map(IMEI.decode),
+                    "Отмена остановлена. Исходные NV и IMEI модема должны совпадать с бэкапом.")
+        try require(diskConfig == config || (t.phase != "prepared" && t.cancelBootBefore == nil),
+                    "Config изменился вне подтверждённого этапа операции.")
+        try require(try imeiIdentity() == (t.identity, boot), "Во время проверки изменился модем или его загрузка.")
+        let directory = root.appendingPathComponent("IMEIResults", isDirectory: true)
+        try secureDirectory(directory)
+        let archive = directory.appendingPathComponent(t.id + ".cancelled.json")
+        try require(!fm.fileExists(atPath: archive.path), "Архив операции с этим ID уже существует.")
+        if t.phase != "prepared" {
+            if diskConfig != config {
+                t.cancellationRequested = true; t.configMutationStartedAt = Date(); try saveJSON(t, pendingURL)
+                _ = try helper("zte_config", "--restore-original-config", plan: plan)
+            }
+            _ = try helper("zte_config", "--check-original", plan: plan)
+            try require(try imeiIdentity() == (t.identity, boot), "Во время проверки изменился модем или его загрузка.")
+            if t.cancelBootBefore == nil {
+                t.cancellationRequested = true; t.cancelBootBefore = boot; t.configMutationStartedAt = nil; try saveJSON(t, pendingURL)
+            }
+            if t.cancelBootBefore == boot { boot = try reboot(from: boot, expected: t.identity) }
+        }
+        let state = try inspect()
+        _ = try helper("zte_config", "--check-original", plan: plan)
+        try require(try state.records == original && imeiIdentity() == (t.identity, boot),
+                    "Отмена остановлена. Состояние модема изменилось при проверке.")
+        try fm.moveItem(at: pendingURL, to: archive)
+        update("Операция IMEI отменена. Журнал и резервная копия сохранены.", 1)
+        return state
     }
     func importBackup(_ source: URL) throws -> URL {
         if fm.fileExists(atPath: source.appendingPathComponent("manifest.json").path) {

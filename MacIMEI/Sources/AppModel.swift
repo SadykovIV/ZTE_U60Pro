@@ -353,6 +353,7 @@ import AppKit
         perform { try $0.begin(targets: nil, restore: item.url) }
     }
     func resume() { guard pendingOperation else { return }; perform(continuingIMEIOperation: true) { try $0.resume() } }
+    func cancelIMEI() { guard pendingOperation else { return }; perform(continuingIMEIOperation: true) { try $0.resume(cancel: true) } }
     func refreshSSHAccounts() { manageSSH(username: nil, password: nil) }
     func createSSHAccount() {
         guard canManage && !sshRecoveryPending else { return }

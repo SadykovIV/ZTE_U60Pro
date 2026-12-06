@@ -1,7 +1,7 @@
 # ZTE Agent 2.12.0
 
 This package runs on the **ZTE U60 Pro / MU5250 modem**, Linux ARM64, and matches
-**ZTE U60Pro Manager 1.31**. It includes the agent, web dashboard, eUICC runtime,
+**ZTE U60Pro Manager 1.32**. It includes the agent, web dashboard, eUICC runtime,
 installation resources, licenses and SHA-256 checksums.
 
 It supports the existing modem controls with a single SIM, the stock dual-SIM
@@ -42,5 +42,5 @@ See `VERIFICATION.json` and the dated hardware report for the exact scope.
 Profile mutations, other firmware families and native Windows were not
 hardware-tested in this release. This is not a guarantee for all configurations.
 
-[Included 1.31 release notes](RELEASE-1.31.md).
+[Included 1.32 release notes](RELEASE-1.32.md).
 In the source tree, see `docs/UNIFIED-SIM.md` and `docs/ESIM-APP-CONTRACT.md`.

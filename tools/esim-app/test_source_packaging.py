@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -172,8 +173,20 @@ class AgentUpgradeRetentionTests(unittest.TestCase):
             self.put(self.mac/group/'fixture.sh','synthetic shared script')
             permanent.manifest(self.mac/group)
         self.put(self.mac / 'FirmwareResearch/probes.json', '{}')
-        for name in ['zte_nv','zte_config','zte_config_read']:
-            self.put(self.root / 'MacIMEI/DeviceHelpers/bin' / name, 'synthetic '+name)
+        helpers = self.root / 'MacIMEI/DeviceHelpers'
+        self.put(helpers / 'src/plan_io.h', 'fixture header')
+        shutil.copy2(Path(__file__).resolve().parents[2] / 'MacIMEI/DeviceHelpers/build.py', helpers / 'build.py')
+        entries = []
+        for name in ['zte_nv', 'zte_config', 'zte_config_read']:
+            source = helpers / 'src' / (name + '.c')
+            self.put(source, 'synthetic source ' + name)
+            binary = helpers / 'bin' / name
+            binary.parent.mkdir(exist_ok=True)
+            data = b'\x7fELF\x02\x01' + bytes(12) + b'\xb7\x00' + name.encode()
+            binary.write_bytes(data)
+            entries.append(dict(name=name, size=len(data), source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+                                binary_sha256=hashlib.sha256(data).hexdigest()))
+        self.put(helpers / 'bin/manifest.json', json.dumps(dict(helpers=entries, plan_io_sha256=hashlib.sha256(b'fixture header').hexdigest())))
         for module, name, value in [(permanent,'ROOT',self.root),(sync,'ROOT',self.root),(sync,'WINDOWS',self.win),(sync,'SOURCE',self.mac),(sync,'DEST',self.win/'Resources')]:
             context=patch.object(module,name,value);context.start();self.addCleanup(context.stop)
 
@@ -194,6 +207,17 @@ class AgentUpgradeRetentionTests(unittest.TestCase):
     def synchronize(self, check=False):
         with patch.object(sys,'argv',['sync_public_resources.py']+(['--check'] if check else [])):
             sync.main()
+
+    def test_sync_rejects_stale_helper_before_copying_resources(self):
+        for relative in ('src/zte_config.c', 'bin/zte_config', 'src/plan_io.h'):
+            with self.subTest(path=relative):
+                path = self.root / 'MacIMEI/DeviceHelpers' / relative
+                original = path.read_bytes()
+                path.write_bytes(original + b'changed')
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.synchronize()
+                self.assertFalse((self.win / 'Resources/Helpers/zte_config').exists())
+                path.write_bytes(original)
 
     def swift_set(self):
         text=self.swift.read_text()

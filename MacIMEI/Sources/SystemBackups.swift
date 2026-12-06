@@ -165,7 +165,7 @@ final class SystemBackups {
                 try Self.durableJSON(["endpoint": endpoint, "token": saved["token"]!], to: engine.tokenURL)
             }
         }
-        try engine.acquireRemoteLock(allowSystemRestore: true)
+        try engine.acquireRemoteLock(allowSystemRestore: true, readOnly: readOnlyCapture)
     }
     private func scriptCommand(_ stage: String, _ arguments: [String]) -> String {
         let file = stage + "/device.sh"

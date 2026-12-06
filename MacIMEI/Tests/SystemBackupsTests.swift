@@ -132,6 +132,7 @@ private final class Fixture {
             for name in ["pending.json", "setup-pending.json"] { try savePrivate(Data("preserve journal".utf8), f.root.appendingPathComponent(name)) }
             let item = try f.create()
             try check(f.remote.writes == 0, "Read-only capture wrote a partition")
+            try check(!FileManager.default.fileExists(atPath: f.root.appendingPathComponent("device-lock.json").path), "Copy kept another operation blocked")
             for name in ["pending.json", "setup-pending.json"] { try check(try Data(contentsOf: f.root.appendingPathComponent(name)) == Data("preserve journal".utf8), "Journal modified by capture") }
             try rejects("незавершённую") { _ = try f.prepare(item) }
         }

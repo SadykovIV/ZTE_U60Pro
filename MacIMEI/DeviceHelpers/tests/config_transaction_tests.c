@@ -148,15 +148,23 @@ int main(void) {
     reset_model(0,0,0);model[0].mode=0x8d40;assert(run_operation(0)!=0);assert(!target_verified&&!mutations);assert_clean();
     reset_model(0,0,0);model[0].mode=0x4d20;assert(run_operation(0)!=0);assert(!target_verified&&!mutations);assert_clean();
     reset_model(0,0,1);model[1]=model[0];model[1].mode=0x8d20;owned_stage=1;uint8_t scratch[CONFIG_SIZE];assert(!read_file(1,scratch));assert(!mutations&&mock_fd<0);
-    for(int f=NO_FAULT;f<=FINAL_CLEANUP_SYNC_ERROR;f++) {
-        reset_model(0,f,1);model[0].mode=0x81a4;
-        int result=run_operation(0);
-        assert(result==(f==NO_FAULT?0:result));
-        assert((f==NO_FAULT)==(result==0));
-        assert(model[0].mode==0x81a4);
-        for(int i=1;i<3;i++) if(model[i].exists) assert(model[i].mode==0x81a4);
+    for(int ix=1;ix<=2;ix++) {
+        reset_model(0,0,0);model[ix].exists=1;
+        assert(run_operation(1)!=0);assert(!target_verified&&!mutations&&model[ix].exists);
     }
-    reset_model(1,0,0);model[0].mode=0x81a4;assert(run_operation(0)==0);assert(live_is(config_original)&&model[0].mode==0x81a4);assert_clean();
-    reset_model(0,0,0);model[0].mode=0x81a4;assert(run_operation(1)==0);assert(!mutations);
-    puts("CONFIG_UPDATE_HOST_TESTS_PASS scenarios=35 guard_allowlist=PASS cleanup_durability=PASS live_mode8d20=PASS staging_mode_strict=PASS");return 0;
+    const uint32_t exact_modes[]={0x81a4,0x8cf0,0x8cd0};
+    for(size_t i=0;i<sizeof(exact_modes)/sizeof(exact_modes[0]);i++) {
+        uint32_t mode=exact_modes[i];
+        for(int f=NO_FAULT;f<=FINAL_CLEANUP_SYNC_ERROR;f++) {
+            reset_model(0,f,1);model[0].mode=mode;
+            assert((run_operation(0)==0)==(f==NO_FAULT));
+            assert(model[0].mode==mode);
+            for(int j=1;j<3;j++) if(model[j].exists) assert(model[j].mode==mode);
+        }
+        reset_model(1,0,0);model[0].mode=mode;
+        assert(run_operation(0)==0);assert(live_is(config_original)&&model[0].mode==mode);assert_clean();
+        reset_model(0,0,0);model[0].mode=mode;assert(run_operation(1)==0);assert(!mutations);
+        model[0].mode=0x8d00;assert(!read_file(0,scratch));assert(!mutations);
+    }
+    puts("CONFIG_UPDATE_HOST_TESTS_PASS measured_modes=5 guard_allowlist=PASS cleanup_durability=PASS live_mode8d20=PASS staging_mode_strict=PASS");return 0;
 }
