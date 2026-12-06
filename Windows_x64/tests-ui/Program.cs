@@ -75,7 +75,7 @@ foreach(var operation in new[]{ModemOperation.CancelComponentCleanup})
  {
   var id=Guid.NewGuid().ToString();var boot=Guid.NewGuid().ToString();var cid=new string('a',32);
   var backup=Path.Combine(storage,"SetupBackups",id);Directory.CreateDirectory(backup);
-  var key=Path.Combine(storage,"SSH/id_ed25519");var known=Path.Combine(storage,"SSH/known_hosts");
+  var key=Path.Combine(storage,"SSH","id_ed25519");var known=Path.Combine(storage,"SSH","known_hosts");
   var setup=new ZteImeiStudio.Windows.Core.OnboardingPending{Id=id,BackupDirectory=backup,IdentitySource="single-usb",Intent="linux-arm64-access",Cid=cid,BootId=boot,FirmwareHash=ZteImeiStudio.Windows.Core.ImeiEngine.FirmwareHash,RouterHash=ZteImeiStudio.Windows.Core.ImeiEngine.RouterHash,Profile="linux-arm64-access",ForceReinstall=true,CleanComponents=true,InstallRequested=true,Phase="complete",RemoteStage="/data/zte-imei-studio/stage-"+id,RemoteJournal="/data/zte-imei-studio/installations/"+id};
   var pending=new ZteImeiStudio.Windows.Core.ComponentCleanupPending{Id=id,Cid=cid,BootId=boot,FirmwareHash=setup.FirmwareHash!,RouterHash=setup.RouterHash!,Host="192.0.2.1",KeyPath=key,KnownHostsPath=known,BackupDirectory=backup,SetupReceipt=Path.Combine(backup,"setup-result.json"),Profile="linux-arm64-access",Token=Guid.NewGuid().ToString(),Phase="cancelled",CancelledFromPhase="prepared",CancellationStatus="CLEAN_ABSENT"};
   File.WriteAllText(Path.Combine(storage,"setup-pending.json"),System.Text.Json.JsonSerializer.Serialize(setup));
@@ -83,7 +83,7 @@ foreach(var operation in new[]{ModemOperation.CancelComponentCleanup})
   File.WriteAllText(Path.Combine(storage,"connection.json"),System.Text.Json.JsonSerializer.Serialize(new{host="192.0.2.1",port=22,key_path=Path.Combine(storage,"legacy-key"),known_hosts_path=Path.Combine(storage,"legacy-hosts")}));
   var service=new WindowsModemService(storage,Path.Combine(windowsRoot,"Resources")){SshFactory=()=>throw new Exception("Cancellation must not connect")};
   var result=await service.RunAsync(new OperationRequest(operation,new Dictionary<string,string>{{"host","192.0.2.1"}}));
-  Check(result.Success,"confirmed cancellation completes locally through "+operation);
+  Check(result.Success,"confirmed cancellation completes locally through "+operation+(result.Success ? "" : ": "+result.Message));
   var saved=service.GetConnectionSettings();
   Check(saved.Port==2222&&saved.KeyPath==key&&saved.KnownHostsPath==known,"cancellation adopts prepared SSH metadata instead of legacy port/key: "+operation);
   Check(new WindowsModemService(storage,Path.Combine(windowsRoot,"Resources")).GetConnectionSettings()==saved,"cancellation persists prepared metadata for restart: "+operation);
