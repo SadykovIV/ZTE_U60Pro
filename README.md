@@ -2,11 +2,11 @@
 
 **English** · [Русский](README.ru.md)
 
-**[Download ZTE U60Pro Manager 1.32 and Agent 2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.32)** · [Release notes](docs/RELEASE-1.32.md)
+ZTE U60Pro Manager is a local management app for the **ZTE U60 Pro (MU5250)** mobile router. It runs on Apple Silicon Macs with macOS 13 or later and on Windows x64. Over SSH you can configure VPN Wi-Fi, change IPv4 TTL, select a SIM, manage profiles on compatible eSIM cards, back up the modem and collect diagnostics. The on-device agent lets you check network status and switch VPN profiles from a browser.
 
-After a connection loss, reconnect the same modem and open the IMEI section. Before NV writing starts, you can cancel and keep the journal and backup. Once writing has started, resume the pending operation.
+**[Download ZTE U60Pro Manager 1.32 and Agent 2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.32)** · [Quick start](#quick-start) · [Changes in 1.32](docs/RELEASE-1.32.md)
 
-Select multiple VPN profiles to delete them together. Removing a subscription also removes every profile it owns. Update the modem’s VPN components to controller 1.7.0 to use these actions.
+**New in 1.32.** If the connection drops before NV writing starts, you can cancel the IMEI operation and keep the journal and backup. If writing has already started, reconnect the same modem and resume the operation.
 
 ## Supported ZTE U60 Pro / MU5250 firmware
 
@@ -16,7 +16,7 @@ Select multiple VPN profiles to delete them together. Removing a subscription al
 | FLY B11 / B27 | `FLY_CN_MU5250V1.0.0B11` | `BD_FLYMODEMMU5250V1.0.0B27` | Preparation and agent confirmed on hardware. VPN adapter tested against measured components. |
 | FLY B13 / B28 | `FLY_CN_MU5250V1.0.0B13` | `BD_FLYMODEMMU5250V1.0.0B28` | VPN adapter tested against captured firmware components. |
 | FLY B14 / B29 | `FLY_CN_MU5250V1.0.0B14` | `BD_FLYMODEMMU5250V1.0.0B29` | VPN, IPv4 TTL and display translation for the measured component set. Verified against captures. |
-| XCBZ HK B04 | `XCBZ_HK_MU5250V1.0.0B04` | `BD_XCBZHKMU5250V1.0.0B04` | Reports confirm agent and launcher. VPN adapter tested against captured components. |
+| XCBZ HK B04 | `XCBZ_HK_MU5250V1.0.0B04` | `BD_XCBZHKMU5250V1.0.0B04` | Reports confirm agent and launcher. VPN adapter tested against captured components. The additional EFS file modes in 1.32 were tested on synthetic data. IMEI writes on this firmware still need a hardware test. |
 | STD PL B02 | `STD_PL_MU5250V1.0.0B02` | `BD_STDPLMU5250V1.0.0B02` | Limited support for preparation and diagnostics. VPN unavailable. |
 
 Installation checks the components on each modem. Chinese and European units with the same B29 label can have different components. [Compatibility by operation](docs/FIRMWARE-COMPATIBILITY.md).
@@ -117,6 +117,8 @@ The project includes two desktop applications and a standalone modem agent:
 | **ZTE U60Pro Manager** | Apple Silicon Mac, macOS 13+ | Modem preparation, component installation and updates, IMEI, TTL, backups, eSIM, and diagnostics |
 | **ZTE U60Pro Manager Windows** | Windows x64 | Self-contained portable package: prepare SSH through ADB, manage the modem over SSH, Launcher, VPN, applications, Terminal, IMEI, eSIM, and backups |
 | **ZTE Agent** | Linux ARM64 on the modem | RU/EN web dashboard, modem and network status, VPN profile selection and import, and selected-slot eUICC management; downloading a profile requires the modem's internet connection |
+
+Select multiple VPN profiles to delete them together. Removing a subscription also removes every profile it owns. Update the modem’s VPN components to controller 1.7.0 to use these actions.
 
 ### Historical tested system before the internal-eUICC modification
 
