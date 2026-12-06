@@ -48,12 +48,36 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
     private FileStream? localLock;
     private sealed record LockOwnership(int Schema, string Token, string Cid, string FirmwareHash);
 
+    // Observability hook: the service routes these phase milestones into the
+    // application journal. Messages carry counts/booleans/phase names only.
+    internal static Action<string>? PhaseTrace;
+
     private async Task<RemoteResult> Raw(string command, byte[]? input = null, TimeSpan? timeout = null, CancellationToken ct = default)
         => await shell.RunAsync(command, input, timeout ?? TimeSpan.FromSeconds(30), ct);
+    // After a modem reboot the first SSH connections may stall while the link
+    // and the on-device SSH server settle; require two consecutive successes.
+    private async Task StabilizeAsync(CancellationToken ct)
+    {
+        var delivered=0;
+        for(var attempt=0;attempt<10&&delivered<2;attempt++)
+        {
+            try { await Remote("id -u", timeout: TimeSpan.FromSeconds(8), ct: ct); delivered++; }
+            catch (OperationCanceledException) { throw; }
+            catch { delivered=0; }
+            if(delivered<2)await Task.Delay(750,ct);
+        }
+        if(delivered<2)throw new IOException("Модем не отвечает по SSH после перезагрузки. Дождитесь загрузки и выберите «Продолжить».");
+    }
+
     private async Task<byte[]> Remote(string command, byte[]? input = null, TimeSpan? timeout = null, CancellationToken ct = default)
     {
         var result = await Raw(command, input, timeout, ct);
-        if (result.ExitCode != 0) { var reason = Encoding.UTF8.GetString(result.Stderr).Trim(); throw new IOException($"SSH завершился с кодом {result.ExitCode}: {reason[..Math.Min(reason.Length,400)]}"); }
+        if (result.ExitCode != 0)
+        {
+            var reason = Encoding.UTF8.GetString(result.Stderr).Trim();
+            var preview = command.Length <= 180 ? command : command[..180] + "...";
+            throw new IOException($"SSH завершился с кодом {result.ExitCode}: {reason[..Math.Min(reason.Length, 400)]} | cmd: {preview}");
+        }
         return result.Stdout;
     }
     private async Task<string> Text(string command, CancellationToken ct = default)
@@ -165,7 +189,16 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
                 if (!receipt.StartsWith(VerifiedHash.Sha256(plan), StringComparison.Ordinal)) throw new InvalidDataException("План повреждён при передаче.");
             }
             var result = await Raw(VerifiedHash.ShellQuote(path) + " " + VerifiedHash.ShellQuote(mode) + (plan is null ? "" : " " + VerifiedHash.ShellQuote(dir + "/plan")), timeout: TimeSpan.FromSeconds(240), ct: ct);
-            if (result.ExitCode != 0) throw new IOException($"Helper {name} остановился (код {result.ExitCode}). Повторная запись не запускается автоматически.");
+            if (result.ExitCode != 0)
+            {
+                static string OneLine(byte[] data)
+                {
+                    var text = Encoding.UTF8.GetString(data).Trim().Replace("\r", " ").Replace("\n", " | ");
+                    return text.Length <= 320 ? text : text[..320] + "...";
+                }
+                PhaseTrace?.Invoke("helper " + name + " " + mode + " exit=" + result.ExitCode);
+                throw new IOException($"Helper {name} остановился (код {result.ExitCode}). Повторная запись не запускается автоматически. out: {OneLine(result.Stdout)} err: {OneLine(result.Stderr)}");
+            }
             return Encoding.UTF8.GetString(result.Stdout) + Encoding.UTF8.GetString(result.Stderr);
         }
         finally { try { await Remote("rm -f " + VerifiedHash.ShellQuote(path) + " " + VerifiedHash.ShellQuote(dir + "/plan") + "; rmdir " + VerifiedHash.ShellQuote(dir), timeout: TimeSpan.FromSeconds(15)); } catch { } }
@@ -208,22 +241,42 @@ public sealed partial class ImeiEngine(IRemoteShell shell, string storageRoot, s
     private async Task<byte[]> ReadConfig(CancellationToken ct)
     {
         var output = await Helper("zte_config_read", "--read-config", ct: ct);
-        using var memory = new MemoryStream(); var complete = false;
-        foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
+        static string Preview(string text, bool tail)
         {
-            if (line.StartsWith("EFS_DATA_HEX ", StringComparison.Ordinal))
-            {
-                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length != 4 || !parts[1].StartsWith("offset=") || !parts[2].StartsWith("length=") || !parts[3].StartsWith("data=")) throw new InvalidDataException("Неверный ответ config.");
-                if (!int.TryParse(parts[1][7..], out var offset) || !int.TryParse(parts[2][7..], out var length)) throw new InvalidDataException("Неверный offset config.");
-                var chunk = Convert.FromHexString(parts[3][5..]);
-                if (offset != memory.Length || length != chunk.Length) throw new InvalidDataException("Пропуск данных config.");
-                memory.Write(chunk);
-            }
-            if (line.StartsWith("EFS_FILE_COMPLETE path=/config length=15073 ", StringComparison.Ordinal)) complete = true;
+            var one = text.Replace("\r", " ").Replace("\n", " | ");
+            if (one.Length <= 400) return one;
+            return tail ? "..." + one[^400..] : one[..400] + "...";
         }
-        if (!complete) throw new InvalidDataException("Не получен полный config.");
-        var result = memory.ToArray(); _ = ConfigCodec.Validate(result); return result;
+        using var memory = new MemoryStream(); var complete = false; var index = 0;
+        try
+        {
+            foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
+            {
+                index++;
+                if (line.StartsWith("EFS_STAT ", StringComparison.Ordinal)) PhaseTrace?.Invoke("config stat: " + line);
+                if (line.StartsWith("EFS_DATA_HEX ", StringComparison.Ordinal))
+                {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length != 4 || !parts[1].StartsWith("offset=") || !parts[2].StartsWith("length=") || !parts[3].StartsWith("data="))
+                        throw new InvalidDataException("Неверный ответ config. line " + index + ": " + (line.Length <= 240 ? line : line[..240] + "..."));
+                    if (!int.TryParse(parts[1][7..], out var offset) || !int.TryParse(parts[2][7..], out var length)) throw new InvalidDataException("Неверный offset config.");
+                    var chunk = Convert.FromHexString(parts[3][5..]);
+                    if (offset != memory.Length || length != chunk.Length) throw new InvalidDataException("Пропуск данных config.");
+                    memory.Write(chunk);
+                }
+                if (line.StartsWith("EFS_FILE_COMPLETE path=/config length=", StringComparison.Ordinal))
+                {
+                    PhaseTrace?.Invoke("config complete line: " + line);
+                    if (line.StartsWith("EFS_FILE_COMPLETE path=/config length=15073 ", StringComparison.Ordinal)) complete = true;
+                }
+            }
+        }
+        catch (Exception error) when (error is InvalidDataException or FormatException or OverflowException)
+        {
+            throw new InvalidDataException("Неверный ответ config (" + error.Message + "). helper length=" + output.Length + " head: " + Preview(output, false) + " tail: " + Preview(output, true), error);
+        }
+        if (!complete) throw new InvalidDataException("Не получен полный config. bytes=" + memory.Length + " helper length=" + output.Length + " head: " + Preview(output, false) + " tail: " + Preview(output, true));
+        var result = memory.ToArray(); PhaseTrace?.Invoke("config read: bytes=" + result.Length); _ = ConfigCodec.Validate(result); return result;
     }
 
     public async Task<ImeiReadState> ReadImeiAsync(CancellationToken ct = default)

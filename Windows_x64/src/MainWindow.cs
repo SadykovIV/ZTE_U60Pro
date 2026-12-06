@@ -890,6 +890,18 @@ public sealed partial class MainWindow : Window
                 panel.Children.Add(ActionButton("Продолжить незавершённую операцию", async () =>
                     await ExecuteAsync(ModemOperation.ResumeImei, (string[]?)null), false));
                 panel.Children.Add(Muted("Используйте эту кнопку после прерванной записи или перезагрузки. Повторная запись проверяет журнал, NV и config."));
+                var recovery = new WrapPanel { Orientation = Orientation.Horizontal };
+                recovery.Children.Add(ActionButton("Снять блокировку", async () =>
+                    await ExecuteAsync(ModemOperation.ResetImeiLock, (string[]?)null), false));
+                recovery.Children.Add(ActionButton("Отменить журнал IMEI", async () =>
+                {
+                    if (await ConfirmAsync("Отменить незавершённую операцию IMEI?",
+                            "Журнал будет переименован и сохранён; новая запись станет разрешена.\n" +
+                            "Отмена допустима только до начала записи NV (фазы prepared/enabling/rebooting-to-enable)."))
+                        await ExecuteAsync(ModemOperation.AbandonImeiTransaction, (string[]?)null);
+                }, false));
+                panel.Children.Add(recovery);
+                panel.Children.Add(Muted("«Снять блокировку» удаляет /tmp/zte-imei-app.lock на модеме — используйте при ошибке «SSH завершился с кодом 1»."));
             });
             AddCard("Новые IMEI", "Прочитайте IMEI: программа определит одну или две активные записи NV550. Перед записью создаётся проверенный бэкап.", panel =>
             {

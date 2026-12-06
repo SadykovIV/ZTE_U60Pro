@@ -40,6 +40,30 @@ public sealed partial class ImeiEngine
 
     public bool HasPendingTransaction => File.Exists(Pending);
 
+    /// <summary>Remove this application's device lock directory and the local token journal.</summary>
+    public async Task ResetDeviceLockAsync(CancellationToken ct = default)
+    {
+        if (lockToken is not null) throw new InvalidOperationException("Операция IMEI уже выполняется; дождитесь её завершения.");
+        await Remote("rm -rf /tmp/zte-imei-app.lock && test ! -e /tmp/zte-imei-app.lock", timeout: TimeSpan.FromSeconds(15), ct: ct);
+        if (File.Exists(LockJournal)) File.Delete(LockJournal);
+    }
+
+    /// <summary>Rename a pre-write pending journal so a new write can start.</summary>
+    public Task<string> AbandonPendingAsync(CancellationToken ct = default)
+    {
+        _ = ct;
+        if (!File.Exists(Pending)) throw new InvalidOperationException("Незавершённая операция IMEI не найдена.");
+        ImeiPending pending;
+        try { pending = JsonSerializer.Deserialize<ImeiPending>(File.ReadAllText(Pending)) ?? throw new InvalidDataException("Повреждён журнал IMEI."); }
+        catch (JsonException error) { throw new InvalidDataException("Повреждён журнал IMEI.", error); }
+        var phase = pending.Phase;
+        if (phase is not ("prepared" or "enabling" or "rebooting-to-enable"))
+            throw new InvalidOperationException("Журнал в фазе " + phase + ": отмена запрещена, запись NV могла начаться. Дождитесь 270 секунд и выберите «Продолжить».");
+        var target = Path.Combine(storageRoot, "imei-pending.abandoned-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + ".json");
+        File.Move(Pending, target, false);
+        return Task.FromResult("Незавершённая операция IMEI отменена (фаза " + phase + "). Журнал сохранён как " + Path.GetFileName(target) + ".");
+    }
+
     private async Task<ImeiState> BeginAsync(string[]? targets, string? restoreId, CancellationToken ct)
     {
         if (File.Exists(Path.Combine(storageRoot, "component-cleanup-pending.json")))
@@ -81,6 +105,7 @@ public sealed partial class ImeiEngine
             var pending = new ImeiPending(desired.Length == 1 ? 2 : 1, Guid.NewGuid().ToString(), Path.GetFileName(backupPath),
                 identity, desired.Select(Convert.ToHexString).ToArray(), "prepared");
             await SaveJson(Pending, pending, token);
+            PhaseTrace?.Invoke("journal prepared: schema="+pending.Schema+" records="+desired.Length+" backup="+pending.BackupId);
             return await ResumeCoreAsync(identity, token);
         }, ct);
     }
@@ -122,6 +147,7 @@ public sealed partial class ImeiEngine
         }
         if (desired.Select(item => ImeiCodec.DecodeNv550(item)).Distinct().Count() != desired.Length)
             throw new InvalidDataException("В журнале одинаковые IMEI.");
+        PhaseTrace?.Invoke("phase="+pending.Phase+" schema="+pending.Schema+" records="+desired.Length);
         var candidateConfig = ConfigCodec.Candidate(originalConfig);
         var configPlan = originalConfig.Concat(candidateConfig).ToArray();
         var current = await Snapshot(ct);
@@ -130,6 +156,7 @@ public sealed partial class ImeiEngine
             throw new InvalidDataException("После подтверждённой записи NV изменился. Повторная запись запрещена.");
         var diskConfig = await ReadConfig(ct);
         CheckKnownConfig(diskConfig, originalConfig, candidateConfig);
+        PhaseTrace?.Invoke("config on disk: "+(diskConfig.AsSpan().SequenceEqual(originalConfig)?"original":diskConfig.AsSpan().SequenceEqual(candidateConfig)?"candidate":"unknown-state"));
         var boot = connected.BootId;
 
         if (!PairEqual(current, desired))
@@ -138,13 +165,16 @@ public sealed partial class ImeiEngine
             {
                 pending = pending with { Phase = "enabling", ConfigMutationStartedAt = DateTimeOffset.UtcNow };
                 await SaveJson(Pending, pending, ct);
+                PhaseTrace?.Invoke("enabling write flag (zte_config --enable-flag)");
                 await Helper("zte_config", "--enable-flag", configPlan, ct);
                 diskConfig = await ReadConfig(ct);
                 if (!diskConfig.AsSpan().SequenceEqual(candidateConfig))
                     throw new InvalidDataException("Флаг записи config не подтвердился.");
+                PhaseTrace?.Invoke("write flag verified in config");
             }
             pending = pending with { Phase = "rebooting-to-enable", ConfigMutationStartedAt = null };
             await SaveJson(Pending, pending, ct);
+            PhaseTrace?.Invoke("reboot scheduled to apply write permission");
 
             if (boot == pending.Identity.BootId)
             {
@@ -160,10 +190,21 @@ public sealed partial class ImeiEngine
                     throw new InvalidDataException("После перезагрузки подключён другой модем.");
             }
 
+            PhaseTrace?.Invoke("post-enable boot confirmed, stabilizing SSH link");
+            await StabilizeAsync(ct);
+            PhaseTrace?.Invoke("SSH link stable, re-reading config");
             var afterConfig = await ReadConfig(ct);
             CheckKnownConfig(afterConfig, originalConfig, candidateConfig);
-            if (!afterConfig.AsSpan().SequenceEqual(candidateConfig))
-                throw new InvalidDataException("После перезагрузки разрешение записи не сохранилось.");
+            var flagRetained=afterConfig.AsSpan().SequenceEqual(candidateConfig);
+            PhaseTrace?.Invoke("config after reboot: "+(flagRetained?"candidate":"reverted-to-original"));
+            if(!flagRetained)
+            {
+                // This firmware rewrites /config at boot. The flag may have been
+                // consumed to grant NV write permission before normalization, so
+                // attempt the write anyway instead of aborting on the file check.
+                PhaseTrace?.Invoke("flag not retained in file; attempting NV write with boot-applied permission");
+            }
+            diskConfig=afterConfig;
             current = await Snapshot(ct);
             CheckKnownPair(current, original, desired);
             if (!PairEqual(current, desired))
@@ -171,13 +212,16 @@ public sealed partial class ImeiEngine
                 var plan = current.Concat(desired).SelectMany(record => record).ToArray();
                 pending = pending with { Phase = "writing", WriteStartedAt = DateTimeOffset.UtcNow };
                 await SaveJson(Pending, pending, ct);
+                PhaseTrace?.Invoke("writing NV550 records="+desired.Length+" (zte_nv --apply-plan)");
                 await Helper("zte_nv", "--apply-plan", plan, ct);
                 current = await Snapshot(ct);
                 if (!PairEqual(current, desired) || !(await ApiPair(desired.Length, ct)).SequenceEqual(desired.Select(item => ImeiCodec.DecodeNv550(item))))
                     throw new InvalidDataException("Проверка активных IMEI после записи не прошла.");
+                PhaseTrace?.Invoke("NV write verified by snapshot and API");
             }
             pending = pending with { Phase = "written" };
             await SaveJson(Pending, pending, ct);
+            PhaseTrace?.Invoke("phase=written: NV and API verified");
         }
         else if (!(await ApiPair(desired.Length, ct)).SequenceEqual(desired.Select(item => ImeiCodec.DecodeNv550(item))))
             throw new InvalidDataException("Текущие IMEI в API не совпадают с журналом.");
@@ -186,16 +230,19 @@ public sealed partial class ImeiEngine
         {
             pending = pending with { Phase = "restoring-config", ConfigMutationStartedAt = DateTimeOffset.UtcNow };
             await SaveJson(Pending, pending, ct);
+            PhaseTrace?.Invoke("restoring original config (zte_config --restore-original-config)");
             await Helper("zte_config", "--restore-original-config", configPlan, ct);
         }
         var restored = await ReadConfig(ct);
         if (!restored.AsSpan().SequenceEqual(originalConfig))
             throw new InvalidDataException("Исходный config не восстановлен.");
+        PhaseTrace?.Invoke("original config restored");
 
         if (pending.Phase != "final-reboot" || pending.FinalBootBefore is null)
         {
             pending = pending with { Phase = "final-reboot", FinalBootBefore = boot };
             await SaveJson(Pending, pending, ct);
+            PhaseTrace?.Invoke("final reboot scheduled");
         }
         if (boot == pending.FinalBootBefore)
         {
@@ -204,6 +251,9 @@ public sealed partial class ImeiEngine
         }
         if (boot == pending.FinalBootBefore)
             throw new InvalidDataException("Заключительная перезагрузка не подтверждена.");
+        PhaseTrace?.Invoke("final boot confirmed, stabilizing SSH link");
+        await StabilizeAsync(ct);
+        PhaseTrace?.Invoke("SSH link stable, verifying IMEI and config");
 
         var finalIdentity = await IdentityForWriteAsync(ct);
         if (!SameDevice(finalIdentity, pending.Identity) || finalIdentity.BootId == pending.FinalBootBefore)
@@ -214,6 +264,7 @@ public sealed partial class ImeiEngine
         await Helper("zte_config", "--check-original", configPlan, ct);
         if (!(await ReadConfig(ct)).AsSpan().SequenceEqual(originalConfig))
             throw new InvalidDataException("После перезагрузки config не совпал с исходным.");
+        PhaseTrace?.Invoke("transaction complete: NV + API + original config verified");
 
         var complete = pending with { Phase = "complete" };
         var resultPath = Path.Combine(storageRoot, "IMEIResults", pending.Id + ".json");

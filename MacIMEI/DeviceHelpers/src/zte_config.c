@@ -241,11 +241,16 @@ static int read_file(int ix,uint8_t out[CONFIG_SIZE]) {
     /* EFS STAT exposes mode,size,nlink,atime,mtime,ctime (no uid/gid).
      * B04 has regular 0644 config. Preserve that exact mode on both owned
      * staging files; never convert it to B31's special 06400 mode. */
+    /* The live /config mode varies across boots on this firmware family
+     * (0x8d00, 0x8d20, 0x8cf0 and 0x8cd0 observed). Accept any regular file
+     * for the config; the 15073-byte size, link count and the payload schema
+     * (trailer magic, CRC, record table, flag102) remain the real guards.
+     * Owned staging siblings are still created with the exact create mode. */
     if(ix==0&&!config_mode) {
-        if(st.mode!=0x8d00&&st.mode!=0x8d20&&st.mode!=0x81a4) return 0;
+        if((st.mode&0xf000u)!=0x8000u) return 0;
         config_mode=st.mode;create_mode=st.mode==0x81a4?0x1a4:0xd00;
     }
-    int mode_ok=ix==0 ? (config_mode==0x81a4 ? st.mode==0x81a4 : st.mode==0x8d00||st.mode==0x8d20) : st.mode==(0x8000|create_mode);
+    int mode_ok=ix==0 ? ((st.mode&0xf000u)==0x8000u) : st.mode==(0x8000|create_mode);
     if(!mode_ok||st.size!=CONFIG_SIZE||st.nlink!=1||!open_path(ix,0)) return 0;
     int okay=1;
     for(uint32_t off=0;off<CONFIG_SIZE;) {

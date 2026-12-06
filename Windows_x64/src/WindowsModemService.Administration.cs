@@ -198,6 +198,12 @@ public sealed partial class WindowsModemService
                 _snapshot = _snapshot with { Imei = string.Join(" / ",result.Imeis), ImeiRecordCount = result.Imeis.Length };
                 return "Незавершённая операция IMEI продолжена и проверена.";
             }
+            case ModemOperation.ResetImeiLock:
+                RequireSsh();
+                await _imei!.ResetDeviceLockAsync(ct);
+                return "Блокировка IMEI на модеме снята; локальный токен блокировки удалён.";
+            case ModemOperation.AbandonImeiTransaction:
+                return await _imei!.AbandonPendingAsync(ct);
             case ModemOperation.RefreshAccess:
             {
                 var status = await _features!.GetAccessStatusAsync(_host,ct);
