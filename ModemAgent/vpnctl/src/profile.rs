@@ -67,6 +67,94 @@ fn key_length(s: &str) -> Result<usize> {
     Ok(data.len() * 6 / 8)
 }
 
+const XHTTP_EXTRA_KEYS: [&str; 16] = [
+    "mode",
+    "xPaddingBytes",
+    "xPaddingObfsMode",
+    "xPaddingKey",
+    "xPaddingHeader",
+    "xPaddingPlacement",
+    "xPaddingMethod",
+    "uplinkHTTPMethod",
+    "sessionIDPlacement",
+    "sessionPlacement",
+    "sessionIDKey",
+    "sessionKey",
+    "seqPlacement",
+    "seqKey",
+    "scMaxBufferedPosts",
+    "scStreamUpServerSecs",
+];
+
+fn xhttp_token(v: &Value) -> Result<&str> {
+    let s = v.as_str().ok_or("VPN_INVALID_EXTRA")?;
+    if s.is_empty()
+        || s.len() > 64
+        || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err("VPN_INVALID_EXTRA");
+    }
+    Ok(s)
+}
+
+fn xhttp_choice<'a>(v: &'a Value, allowed: &[&str]) -> Result<&'a str> {
+    let s = v.as_str().ok_or("VPN_INVALID_EXTRA")?;
+    if !allowed.contains(&s) {
+        return Err("VPN_UNSUPPORTED_OPTION");
+    }
+    Ok(s)
+}
+
+fn xhttp_alias<'a>(
+    extra: &'a serde_json::Map<String, Value>,
+    primary: &str,
+    alias: &str,
+) -> Result<Option<&'a Value>> {
+    match (extra.get(primary), extra.get(alias)) {
+        (Some(a), Some(b)) if a != b => Err("VPN_CONFLICTING_OPTION"),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
+/// Maps the Xray client-side `extra` fields to Mihomo xhttp-opts. Only
+/// scalar, validated values are carried over; headers, xmux and
+/// downloadSettings stay rejected. Server-only fields are ignored.
+fn xhttp_extra(extra: &serde_json::Map<String, Value>, opts: &mut Value) -> Result<()> {
+    const PADDING_PLACEMENTS: [&str; 4] = ["queryInHeader", "header", "cookie", "query"];
+    const ID_PLACEMENTS: [&str; 4] = ["path", "query", "header", "cookie"];
+    if let Some(v) = extra.get("xPaddingObfsMode") {
+        opts["x-padding-obfs-mode"] = json!(v.as_bool().ok_or("VPN_INVALID_EXTRA")?);
+    }
+    if let Some(v) = extra.get("xPaddingKey") {
+        opts["x-padding-key"] = json!(xhttp_token(v)?);
+    }
+    if let Some(v) = extra.get("xPaddingHeader") {
+        opts["x-padding-header"] = json!(xhttp_token(v)?);
+    }
+    if let Some(v) = extra.get("xPaddingPlacement") {
+        opts["x-padding-placement"] = json!(xhttp_choice(v, &PADDING_PLACEMENTS)?);
+    }
+    if let Some(v) = extra.get("xPaddingMethod") {
+        opts["x-padding-method"] = json!(xhttp_choice(v, &["repeat-x", "tokenish"])?);
+    }
+    if let Some(v) = extra.get("uplinkHTTPMethod") {
+        opts["uplink-http-method"] = json!(xhttp_choice(v, &["POST", "PUT", "PATCH"])?);
+    }
+    if let Some(v) = xhttp_alias(extra, "sessionIDPlacement", "sessionPlacement")? {
+        opts["session-placement"] = json!(xhttp_choice(v, &ID_PLACEMENTS)?);
+    }
+    if let Some(v) = xhttp_alias(extra, "sessionIDKey", "sessionKey")? {
+        opts["session-key"] = json!(xhttp_token(v)?);
+    }
+    if let Some(v) = extra.get("seqPlacement") {
+        opts["seq-placement"] = json!(xhttp_choice(v, &ID_PLACEMENTS)?);
+    }
+    if let Some(v) = extra.get("seqKey") {
+        opts["seq-key"] = json!(xhttp_token(v)?);
+    }
+    Ok(())
+}
+
 /// Only proxy fields are accepted. Imports cannot inject routes, listeners,
 /// scripts, providers, DIRECT fallbacks or external configuration URLs.
 pub fn parse(uri: &str, label: Option<&str>) -> Result<(String, Value, Vec<&'static str>)> {
@@ -216,10 +304,7 @@ pub fn parse(uri: &str, label: Option<&str>) -> Result<(String, Value, Vec<&'sta
             let extra: Value =
                 serde_json::from_str(&get("extra", "{}")).map_err(|_| "VPN_INVALID_EXTRA")?;
             let extra = extra.as_object().ok_or("VPN_INVALID_EXTRA")?;
-            if extra
-                .keys()
-                .any(|k| !["mode", "xPaddingBytes"].contains(&k.as_str()))
-            {
+            if extra.keys().any(|k| !XHTTP_EXTRA_KEYS.contains(&k.as_str())) {
                 return Err("VPN_UNSUPPORTED_OPTION");
             }
             let mode = get(
@@ -243,7 +328,9 @@ pub fn parse(uri: &str, label: Option<&str>) -> Result<(String, Value, Vec<&'sta
             if !padding.bytes().all(|c| c.is_ascii_digit() || c == b'-') || padding.len() > 30 {
                 return Err("VPN_INVALID_EXTRA");
             }
-            proxy["xhttp-opts"] = json!({"host":get("host",server),"path":path,"mode":mode,"x-padding-bytes":padding});
+            let mut opts = json!({"host":get("host",server),"path":path,"mode":mode,"x-padding-bytes":padding});
+            xhttp_extra(extra, &mut opts)?;
+            proxy["xhttp-opts"] = opts;
         }
         "ws" => {
             proxy["ws-opts"] = json!({"path":path,"headers":{"Host":get("host",server)}});
@@ -523,6 +610,36 @@ mod tests {
             None
         )
         .is_err());
+    }
+    #[test]
+    fn xhttp_client_extra_maps_to_mihomo_options() {
+        let uri = "vless://00000000-0000-4000-8000-000000000001@example.org:443?encryption=none&security=tls&sni=example.org&alpn=http/1.1&type=xhttp&host=example.org&path=%2Fxhttp-bridge&mode=packet-up&packetEncoding=xudp&extra=%7B%22scMaxBufferedPosts%22%3A1000%2C%22seqKey%22%3A%22page%22%2C%22seqPlacement%22%3A%22query%22%2C%22sessionIDKey%22%3A%22sid%22%2C%22sessionIDPlacement%22%3A%22query%22%2C%22uplinkHTTPMethod%22%3A%22POST%22%2C%22xPaddingBytes%22%3A%22100-500%22%2C%22xPaddingHeader%22%3A%22Referer%22%2C%22xPaddingKey%22%3A%22_dc%22%2C%22xPaddingMethod%22%3A%22tokenish%22%2C%22xPaddingObfsMode%22%3Atrue%2C%22xPaddingPlacement%22%3A%22queryInHeader%22%7D#ZTE+U60+Pro";
+        let (_, proxy, _) = parse(uri, None).unwrap();
+        assert_eq!(proxy["alpn"], json!(["http/1.1"]));
+        assert_eq!(
+            proxy["xhttp-opts"],
+            json!({"host":"example.org","path":"/xhttp-bridge","mode":"packet-up","x-padding-bytes":"100-500","x-padding-obfs-mode":true,"x-padding-key":"_dc","x-padding-header":"Referer","x-padding-placement":"queryInHeader","x-padding-method":"tokenish","uplink-http-method":"POST","session-placement":"query","session-key":"sid","seq-placement":"query","seq-key":"page"})
+        );
+        let base = "vless://00000000-0000-4000-8000-000000000001@example.org:443?security=tls&type=xhttp&extra=";
+        let enc = |j: &str| j.replace('"', "%22").replace('{', "%7B").replace('}', "%7D").replace(':', "%3A").replace(',', "%2C");
+        for (extra, code) in [
+            (r#"{"xPaddingPlacement":"body"}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"xPaddingMethod":"random"}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"uplinkHTTPMethod":"DELETE"}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"xPaddingHeader":"Bad Header"}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"xPaddingObfsMode":"yes"}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"seqKey":1}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"sessionIDKey":"a","sessionKey":"b"}"#, "VPN_CONFLICTING_OPTION"),
+            (r#"{"headers":{"X":"y"}}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"downloadSettings":{}}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"xmux":{}}"#, "VPN_UNSUPPORTED_OPTION"),
+        ] {
+            assert_eq!(parse(&format!("{base}{}", enc(extra)), None).unwrap_err(), code, "{extra}");
+        }
+        let (_, p, _) = parse(&format!("{base}{}", enc(r#"{"sessionKey":"s","sessionPlacement":"header"}"#)), None).unwrap();
+        assert_eq!(p["xhttp-opts"]["session-key"], "s");
+        assert_eq!(p["xhttp-opts"]["session-placement"], "header");
+        assert!(p["xhttp-opts"].get("sc-max-buffered-posts").is_none());
     }
     #[test]
     fn second_approved_profile_fixture() {
