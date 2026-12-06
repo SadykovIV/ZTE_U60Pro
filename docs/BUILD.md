@@ -127,8 +127,8 @@ python3 tools/audit_public.py
 После сборки обеих платформ:
 
 ```sh
-python3 tools/package_release.py --apps-and-agent --output-dir release/1.32 --local-only --previous-release v1.31 --build-source-commit "$(git rev-parse HEAD)"
+python3 tools/package_release.py --apps-and-agent --output-dir release/1.32 --previous-release v1.31 --build-source-commit "$(git rev-parse HEAD)"
 python3 tools/audit_public.py --artifacts --artifact-dir release/1.32
 ```
 
-В пустой каталог записываются два ZIP программы и архив агента. Упаковщик проверяет хэши исходников, ресурсов и обеих сборок. Для локальной сборки архив исходников создаётся из того же коммита командой `git archive`. Закреплённые сборочные зависимости и исходники сторонних библиотек остаются доступны в [выпуске 1.29](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.29).
+В пустой каталог записываются два ZIP программы и архив агента. Упаковщик проверяет хэши исходников, ресурсов и обеих сборок. Исходники выпуска доступны в [теге v1.32](https://github.com/SadykovIV/ZTE_U60Pro/tree/v1.32). Закреплённые сборочные зависимости и исходники сторонних библиотек остаются доступны в [выпуске 1.29](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.29).

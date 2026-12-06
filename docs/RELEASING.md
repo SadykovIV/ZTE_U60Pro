@@ -1,6 +1,6 @@
 # Подготовка и публикация выпуска
 
-Выпуск **1.31** содержит сборки macOS и Windows и полный пакет агента 2.12.0. Исходники GitHub упаковывает из тега.
+Выпуск **1.32** содержит сборки macOS и Windows и полный пакет агента 2.12.0. Исходники GitHub упаковывает из тега.
 
 1. Согласуйте версии клиентов, агента, заметки выпуска и комплектные хэши.
    Выполните подходящие локальные проверки и полную сборку по `docs/BUILD.md`.
@@ -8,7 +8,7 @@
    Упакуйте в новый пустой каталог:
 
    ```sh
-   python3 tools/package_release.py --apps-and-agent --output-dir release/1.31 --previous-release v1.29 --build-source-commit "$(git rev-parse HEAD)"
+   python3 tools/package_release.py --apps-and-agent --output-dir release/1.32 --previous-release v1.31 --build-source-commit "$(git rev-parse HEAD)"
    ```
 
    Упаковщик проверяет исходники, ресурсы и ZIP обеих платформ. Для повторной сборки используются закреплённые зависимости выпуска 1.29.
@@ -20,7 +20,7 @@
    все архивы:
 
    ```sh
-   python3 tools/audit_public.py --artifacts --artifact-dir release/1.31
+   python3 tools/audit_public.py --artifacts --artifact-dir release/1.32
    ```
 
    Аудит исходников использует `git ls-files`: новые файлы должны быть учтены

@@ -2,9 +2,9 @@
 
 **English** · [Русский](README.ru.md)
 
-**[Download ZTE U60Pro Manager 1.31 and Agent 2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.31)** · [Release notes](docs/RELEASE-1.31.md)
+**[Download ZTE U60Pro Manager 1.32 and Agent 2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.32)** · [Release notes](docs/RELEASE-1.32.md)
 
-Local build **1.32** includes the audit fixes and IMEI recovery changes. [Changes in 1.32](docs/RELEASE-1.32.md).
+After a connection loss, reconnect the same modem and open the IMEI section. Before NV writing starts, you can cancel and keep the journal and backup. Once writing has started, resume the pending operation.
 
 Select multiple VPN profiles to delete them together. Removing a subscription also removes every profile it owns. Update the modem’s VPN components to controller 1.7.0 to use these actions.
 
