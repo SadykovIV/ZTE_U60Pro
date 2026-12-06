@@ -67,7 +67,7 @@ fn key_length(s: &str) -> Result<usize> {
     Ok(data.len() * 6 / 8)
 }
 
-const XHTTP_EXTRA_KEYS: [&str; 22] = [
+const XHTTP_EXTRA_KEYS: [&str; 23] = [
     "mode",
     "xPaddingBytes",
     "xPaddingObfsMode",
@@ -88,20 +88,25 @@ const XHTTP_EXTRA_KEYS: [&str; 22] = [
     "scMaxEachPostBytes",
     "scMinPostsIntervalMs",
     "noGRPCHeader",
+    "xmux",
     "scMaxBufferedPosts",
     "scStreamUpServerSecs",
 ];
 
 fn xhttp_range(v: &Value) -> Result<String> {
+    xhttp_range_from(v, 1)
+}
+
+fn xhttp_range_from(v: &Value, min: u64) -> Result<String> {
     let s = match v {
-        Value::Number(n) => n.as_u64().filter(|n| *n > 0).ok_or("VPN_INVALID_EXTRA")?.to_string(),
+        Value::Number(n) => n.as_u64().filter(|n| *n >= min).ok_or("VPN_INVALID_EXTRA")?.to_string(),
         Value::String(s) => s.clone(),
         _ => return Err("VPN_INVALID_EXTRA"),
     };
     let (a, b) = s.split_once('-').unwrap_or((&s, &s));
     let num = |t: &str| (!t.is_empty() && t.len() <= 10 && t.bytes().all(|c| c.is_ascii_digit())).then(|| t.parse::<u64>().ok()).flatten();
     match (num(a), num(b)) {
-        (Some(x), Some(y)) if y > 0 && x <= y => Ok(s),
+        (Some(x), Some(y)) if y >= min && x <= y => Ok(s),
         _ => Err("VPN_INVALID_EXTRA"),
     }
 }
@@ -186,6 +191,32 @@ fn xhttp_extra(extra: &serde_json::Map<String, Value>, opts: &mut Value) -> Resu
     }
     if let Some(v) = extra.get("scMinPostsIntervalMs") {
         opts["sc-min-posts-interval-ms"] = json!(xhttp_range(v)?);
+    }
+    if let Some(v) = extra.get("xmux") {
+        let xmux = v.as_object().ok_or("VPN_INVALID_EXTRA")?;
+        let mut reuse = serde_json::Map::new();
+        for (key, value) in xmux {
+            let name = match key.as_str() {
+                "maxConcurrency" => "max-concurrency",
+                "maxConnections" => "max-connections",
+                "cMaxReuseTimes" => "c-max-reuse-times",
+                "hMaxRequestTimes" => "h-max-request-times",
+                "hMaxReusableSecs" => "h-max-reusable-secs",
+                "hKeepAlivePeriod" => {
+                    let period = value.as_i64().filter(|n| (-1..=3600).contains(n)).ok_or("VPN_INVALID_EXTRA")?;
+                    reuse.insert("h-keep-alive-period".into(), json!(period));
+                    continue;
+                }
+                _ => return Err("VPN_UNSUPPORTED_OPTION"),
+            };
+            reuse.insert(name.into(), json!(xhttp_range_from(value, 0)?));
+        }
+        if xmux.contains_key("maxConcurrency") && xmux.contains_key("maxConnections") {
+            return Err("VPN_CONFLICTING_OPTION");
+        }
+        if !reuse.is_empty() {
+            opts["reuse-settings"] = Value::Object(reuse);
+        }
     }
     if let Some(v) = extra.get("noGRPCHeader") {
         opts["no-grpc-header"] = json!(v.as_bool().ok_or("VPN_INVALID_EXTRA")?);
@@ -674,7 +705,10 @@ mod tests {
             (r#"{"sessionIDKey":"a","sessionKey":"b"}"#, "VPN_CONFLICTING_OPTION"),
             (r#"{"headers":{"X":"y"}}"#, "VPN_UNSUPPORTED_OPTION"),
             (r#"{"downloadSettings":{}}"#, "VPN_UNSUPPORTED_OPTION"),
-            (r#"{"xmux":{}}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"xmux":{"maxStreams":1}}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"xmux":{"maxConcurrency":"8-16","maxConnections":"4"}}"#, "VPN_CONFLICTING_OPTION"),
+            (r#"{"xmux":{"hKeepAlivePeriod":"10"}}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"xmux":{"hMaxRequestTimes":"900-600"}}"#, "VPN_INVALID_EXTRA"),
         ] {
             assert_eq!(parse(&format!("{base}{}", enc(extra)), None).unwrap_err(), code, "{extra}");
         }
@@ -687,6 +721,16 @@ mod tests {
         assert_eq!(p["xhttp-opts"]["uplink-http-method"], "GET");
         assert_eq!(p["xhttp-opts"]["sc-max-each-post-bytes"], "65536");
         assert_eq!(p["xhttp-opts"]["sc-min-posts-interval-ms"], "5-10");
+        let third = "vless://00000000-0000-4000-8000-000000000001@95.213.212.50:443?encryption=none&security=tls&sni=example.org&fp=ios&alpn=http/1.1&type=xhttp&host=example.org&path=%2Fxhttp-bridge&mode=packet-up&packetEncoding=xudp&extra=%7B%22scMaxBufferedPosts%22%3A1000%2C%22seqKey%22%3A%22page%22%2C%22seqPlacement%22%3A%22query%22%2C%22sessionIDKey%22%3A%22sid%22%2C%22sessionIDPlacement%22%3A%22query%22%2C%22uplinkHTTPMethod%22%3A%22POST%22%2C%22xPaddingBytes%22%3A%22100-500%22%2C%22xPaddingHeader%22%3A%22Referer%22%2C%22xPaddingKey%22%3A%22_dc%22%2C%22xPaddingMethod%22%3A%22tokenish%22%2C%22xPaddingObfsMode%22%3Atrue%2C%22xPaddingPlacement%22%3A%22queryInHeader%22%2C%22xmux%22%3A%7B%22hKeepAlivePeriod%22%3A10%2C%22hMaxRequestTimes%22%3A%22600-900%22%2C%22hMaxReusableSecs%22%3A%221800-3000%22%2C%22maxConcurrency%22%3A%228-16%22%7D%7D#ZTE";
+        let (_, p, _) = parse(third, None).unwrap();
+        assert_eq!(p["server"], "95.213.212.50");
+        assert_eq!(p["servername"], "example.org");
+        assert_eq!(p["client-fingerprint"], "ios");
+        assert_eq!(p["xhttp-opts"]["host"], "example.org");
+        assert_eq!(
+            p["xhttp-opts"]["reuse-settings"],
+            json!({"h-keep-alive-period":10,"h-max-request-times":"600-900","h-max-reusable-secs":"1800-3000","max-concurrency":"8-16"})
+        );
     }
     #[test]
     fn second_approved_profile_fixture() {
