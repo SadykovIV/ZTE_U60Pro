@@ -67,7 +67,7 @@ fn key_length(s: &str) -> Result<usize> {
     Ok(data.len() * 6 / 8)
 }
 
-const XHTTP_EXTRA_KEYS: [&str; 16] = [
+const XHTTP_EXTRA_KEYS: [&str; 22] = [
     "mode",
     "xPaddingBytes",
     "xPaddingObfsMode",
@@ -82,9 +82,29 @@ const XHTTP_EXTRA_KEYS: [&str; 16] = [
     "sessionKey",
     "seqPlacement",
     "seqKey",
+    "uplinkDataPlacement",
+    "uplinkDataKey",
+    "uplinkChunkSize",
+    "scMaxEachPostBytes",
+    "scMinPostsIntervalMs",
+    "noGRPCHeader",
     "scMaxBufferedPosts",
     "scStreamUpServerSecs",
 ];
+
+fn xhttp_range(v: &Value) -> Result<String> {
+    let s = match v {
+        Value::Number(n) => n.as_u64().filter(|n| *n > 0).ok_or("VPN_INVALID_EXTRA")?.to_string(),
+        Value::String(s) => s.clone(),
+        _ => return Err("VPN_INVALID_EXTRA"),
+    };
+    let (a, b) = s.split_once('-').unwrap_or((&s, &s));
+    let num = |t: &str| (!t.is_empty() && t.len() <= 10 && t.bytes().all(|c| c.is_ascii_digit())).then(|| t.parse::<u64>().ok()).flatten();
+    match (num(a), num(b)) {
+        (Some(x), Some(y)) if y > 0 && x <= y => Ok(s),
+        _ => Err("VPN_INVALID_EXTRA"),
+    }
+}
 
 fn xhttp_token(v: &Value) -> Result<&str> {
     let s = v.as_str().ok_or("VPN_INVALID_EXTRA")?;
@@ -138,7 +158,7 @@ fn xhttp_extra(extra: &serde_json::Map<String, Value>, opts: &mut Value) -> Resu
         opts["x-padding-method"] = json!(xhttp_choice(v, &["repeat-x", "tokenish"])?);
     }
     if let Some(v) = extra.get("uplinkHTTPMethod") {
-        opts["uplink-http-method"] = json!(xhttp_choice(v, &["POST", "PUT", "PATCH"])?);
+        opts["uplink-http-method"] = json!(xhttp_choice(v, &["POST", "PUT", "PATCH", "GET"])?);
     }
     if let Some(v) = xhttp_alias(extra, "sessionIDPlacement", "sessionPlacement")? {
         opts["session-placement"] = json!(xhttp_choice(v, &ID_PLACEMENTS)?);
@@ -151,6 +171,24 @@ fn xhttp_extra(extra: &serde_json::Map<String, Value>, opts: &mut Value) -> Resu
     }
     if let Some(v) = extra.get("seqKey") {
         opts["seq-key"] = json!(xhttp_token(v)?);
+    }
+    if let Some(v) = extra.get("uplinkDataPlacement") {
+        opts["uplink-data-placement"] = json!(xhttp_choice(v, &["auto", "body", "header", "cookie"])?);
+    }
+    if let Some(v) = extra.get("uplinkDataKey") {
+        opts["uplink-data-key"] = json!(xhttp_token(v)?);
+    }
+    if let Some(v) = extra.get("uplinkChunkSize") {
+        opts["uplink-chunk-size"] = json!(xhttp_range(v)?);
+    }
+    if let Some(v) = extra.get("scMaxEachPostBytes") {
+        opts["sc-max-each-post-bytes"] = json!(xhttp_range(v)?);
+    }
+    if let Some(v) = extra.get("scMinPostsIntervalMs") {
+        opts["sc-min-posts-interval-ms"] = json!(xhttp_range(v)?);
+    }
+    if let Some(v) = extra.get("noGRPCHeader") {
+        opts["no-grpc-header"] = json!(v.as_bool().ok_or("VPN_INVALID_EXTRA")?);
     }
     Ok(())
 }
@@ -626,6 +664,10 @@ mod tests {
             (r#"{"xPaddingPlacement":"body"}"#, "VPN_UNSUPPORTED_OPTION"),
             (r#"{"xPaddingMethod":"random"}"#, "VPN_UNSUPPORTED_OPTION"),
             (r#"{"uplinkHTTPMethod":"DELETE"}"#, "VPN_UNSUPPORTED_OPTION"),
+            (r#"{"scMinPostsIntervalMs":"10-5"}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"scMaxEachPostBytes":0}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"scMaxEachPostBytes":"1e6"}"#, "VPN_INVALID_EXTRA"),
+            (r#"{"uplinkDataPlacement":"path"}"#, "VPN_UNSUPPORTED_OPTION"),
             (r#"{"xPaddingHeader":"Bad Header"}"#, "VPN_INVALID_EXTRA"),
             (r#"{"xPaddingObfsMode":"yes"}"#, "VPN_INVALID_EXTRA"),
             (r#"{"seqKey":1}"#, "VPN_INVALID_EXTRA"),
@@ -640,6 +682,11 @@ mod tests {
         assert_eq!(p["xhttp-opts"]["session-key"], "s");
         assert_eq!(p["xhttp-opts"]["session-placement"], "header");
         assert!(p["xhttp-opts"].get("sc-max-buffered-posts").is_none());
+        let second = "vless://00000000-0000-4000-8000-000000000001@example.org:443?encryption=none&security=tls&sni=example.org&alpn=http/1.1&type=xhttp&host=example.org&path=%2Fxhttp-bridge&mode=packet-up&packetEncoding=xudp&extra=%7B%22scMaxBufferedPosts%22%3A200%2C%22scMaxEachPostBytes%22%3A65536%2C%22scMinPostsIntervalMs%22%3A%225-10%22%2C%22seqKey%22%3A%22page%22%2C%22seqPlacement%22%3A%22query%22%2C%22sessionIDKey%22%3A%22sid%22%2C%22sessionIDPlacement%22%3A%22query%22%2C%22uplinkHTTPMethod%22%3A%22GET%22%2C%22xPaddingBytes%22%3A%22100-500%22%2C%22xPaddingHeader%22%3A%22Referer%22%2C%22xPaddingKey%22%3A%22_dc%22%2C%22xPaddingMethod%22%3A%22tokenish%22%2C%22xPaddingObfsMode%22%3Atrue%2C%22xPaddingPlacement%22%3A%22queryInHeader%22%7D#ZTE+U60+Pro";
+        let (_, p, _) = parse(second, None).unwrap();
+        assert_eq!(p["xhttp-opts"]["uplink-http-method"], "GET");
+        assert_eq!(p["xhttp-opts"]["sc-max-each-post-bytes"], "65536");
+        assert_eq!(p["xhttp-opts"]["sc-min-posts-interval-ms"], "5-10");
     }
     #[test]
     fn second_approved_profile_fixture() {
