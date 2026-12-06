@@ -40,14 +40,6 @@ static class ScreenLocalizationTests
     static async Task Run(string[] args)
     {
         var root=args[0];Directory.CreateDirectory(root);
-        if(args.Length>3)CheckActualB04(args[3]);
-        if(Environment.GetEnvironmentVariable("ZTE_B27_STOCK_UI") is { } b27Path)
-        {
-            var original=File.ReadAllBytes(b27Path);var manifest=File.ReadAllBytes(Path.GetFullPath("Windows_x64/Resources/ScreenLocalization/font.patch.b27.json"));
-            var method=typeof(DeviceFeatureService).GetMethod("ApplyScreenFontPatch",BindingFlags.NonPublic|BindingFlags.Static)!;var patched=(byte[])method.Invoke(null,[original,manifest])!;
-            Check(Hash(original)=="d7aab64cafb5d0ec5c9479c3247a2e504c6ab76dd192cf8de997fc12f5d213fe"&&Hash(patched)=="83c2623f4a7a87816466ba9e1eeae1da24384b7ff6e8c972e9df836495103c55","actual captured B27 font patch matches exact reviewed output without execution");
-            Check(original.Length==patched.Length&&original.Length==10880811,"B27 patch preserves file size");
-        }
         async Task<(Fake,ScreenLocalizationStatus)> Install(string name,byte[] original,string firmware="b28",string state="absent",string revision="20261111",string fault="")
         {
             var path=Path.Combine(root,name);var resources=Resources(path,fault);var fake=new Fake(original){Firmware=firmware,State=state,Revision=revision};
@@ -105,29 +97,26 @@ static class ScreenLocalizationTests
         Check(independent.Installs==1,"unrelated IMEI/setup journals do not block the screen operation");
         File.WriteAllText(Path.Combine(pendingState,"component-cleanup-pending.json"),"synthetic component cleanup");
         var blocked=new Fake(B28){Firmware="b28"};try{await new DeviceFeatureService(blocked,Resources(pendingPath),pendingState).InstallLocalizationAsync();throw new Exception("cleanup bypass");}catch(DeviceFeatureException){Check(blocked.Commands.Count==0,"actual component-cleanup pending still blocks before transport");}
-        if(args.Length>1)
-        {
-            var capture=Path.GetFullPath(args[1]);var original=File.ReadAllBytes(Path.Combine(capture,"files","zte_topsw_devui"));
-            var manifest=File.ReadAllBytes(Path.GetFullPath("Windows_x64/Resources/ScreenLocalization/font.patch.b28.json"));
-            var method=typeof(DeviceFeatureService).GetMethod("ApplyScreenFontPatch",BindingFlags.NonPublic|BindingFlags.Static)!;
-            var patched=(byte[])method.Invoke(null,[original,manifest])!;
-            Check(Hash(original)=="8d2ebbde880934f52195ad9595815d728f7aa4671bb0633d5a5149b09467ae90"&&Hash(patched)=="d6c3cd409705d5aa9c12185c84074513b159088025f005da7dbf01c51e3c3715","private actual B28 UI produces the exact reviewed font-map output without execution");
-            Check(original.Length==patched.Length&&original.Length==10880811,"actual B28 patch preserves the full file size");
-        }
-        if(args.Length>2)
-        {
-            var original=File.ReadAllBytes(Path.GetFullPath(args[2]));var manifest=File.ReadAllBytes(Path.GetFullPath("Windows_x64/Resources/ScreenLocalization/font.patch.json"));
-            var method=typeof(DeviceFeatureService).GetMethod("ApplyScreenFontPatch",BindingFlags.NonPublic|BindingFlags.Static)!;var patched=(byte[])method.Invoke(null,[original,manifest])!;
-            Check(Hash(original)=="e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9"&&Hash(patched)=="16eb92e27f54b5cf5c6b316a6e7a62b782053a2a609d0d4904a7f08a7bc0afa4","private actual B31 UI still produces the unchanged reviewed font-map output");
-            Check(original.Length==patched.Length&&original.Length==10946355,"actual B31 patch preserves the full file size");
-        }
+        var b28Path = args.Length > 1 ? Path.Combine(args[1], "files", "zte_topsw_devui") : Environment.GetEnvironmentVariable("ZTE_SCREEN_TEST_B28");
+        CheckCapturedPatch(b28Path, "font.patch.b28.json", 10880811,
+            "8d2ebbde880934f52195ad9595815d728f7aa4671bb0633d5a5149b09467ae90", "d6c3cd409705d5aa9c12185c84074513b159088025f005da7dbf01c51e3c3715");
+        CheckCapturedPatch(args.ElementAtOrDefault(2) ?? Environment.GetEnvironmentVariable("ZTE_SCREEN_TEST_ORIGINAL"), "font.patch.json", 10946355,
+            "e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9", "16eb92e27f54b5cf5c6b316a6e7a62b782053a2a609d0d4904a7f08a7bc0afa4");
+        CheckCapturedPatch(args.ElementAtOrDefault(3) ?? Environment.GetEnvironmentVariable("ZTE_SCREEN_TEST_B04"), "font.patch.b04.json", 10946355,
+            "dbe6eadc92d43a0cd7206264f9d75ab242df90e88c02ee2ba3ac65598b58523e", "0db2294b3e428fb53f4b6b725063ad8ffd9c396e5a27c54452f0ea479fa78f3b");
+        CheckCapturedPatch(Environment.GetEnvironmentVariable("ZTE_B27_STOCK_UI"), "font.patch.b27.json", 10880811,
+            "d7aab64cafb5d0ec5c9479c3247a2e504c6ab76dd192cf8de997fc12f5d213fe", "83c2623f4a7a87816466ba9e1eeae1da24384b7ff6e8c972e9df836495103c55");
     }
-    static void CheckActualB04(string path)
+
+    static void CheckCapturedPatch(string? path, string name, int size, string inputHash, string outputHash)
     {
-        var original=File.ReadAllBytes(path);var manifest=File.ReadAllBytes(Path.GetFullPath("Windows_x64/Resources/ScreenLocalization/font.patch.b04.json"));
-        var method=typeof(DeviceFeatureService).GetMethod("ApplyScreenFontPatch",BindingFlags.NonPublic|BindingFlags.Static)!;var patched=(byte[])method.Invoke(null,[original,manifest])!;
-        Check(Hash(original)=="dbe6eadc92d43a0cd7206264f9d75ab242df90e88c02ee2ba3ac65598b58523e"&&Hash(patched)=="0db2294b3e428fb53f4b6b725063ad8ffd9c396e5a27c54452f0ea479fa78f3b","actual captured B04 font patch matches the reviewed output without execution");
-        Check(original.Length==patched.Length&&original.Length==10946355,"B04 patch preserves file size");
+        if (path == null) return;
+        var original = File.ReadAllBytes(path);
+        var manifest = File.ReadAllBytes(Path.Combine("Windows_x64/Resources/ScreenLocalization", name));
+        var apply = typeof(DeviceFeatureService).GetMethod("ApplyScreenFontPatch", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var patched = (byte[])apply.Invoke(null, [original, manifest])!;
+        Check(Hash(original) == inputHash && Hash(patched) == outputHash, name + " produces the reviewed output on captured firmware");
+        Check(original.Length == size && patched.Length == size, name + " preserves the captured file size");
     }
     sealed class Fake(byte[] original):IRemoteShell
     {

@@ -10,6 +10,47 @@ using ZteImeiStudio.Windows.Research;
 
 internal static class DiagnosticExportTests
 {
+    private static async Task CheckLocalBackupDispatch(string root, Action<bool,string> check)
+    {
+        var service = new WindowsModemService(root, Path.Combine(root, "no-resources"));
+        var id = Guid.NewGuid().ToString("D");
+        var boot = Guid.NewGuid().ToString("D");
+        var cid = new string('a', 32);
+        var bytes = new byte[512];
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var device = Directory.CreateDirectory(Path.Combine(root, "DeviceBackups", id)).FullName;
+        File.WriteAllBytes(Path.Combine(device, "configuration.tar"), bytes);
+        var entry = new DeviceBackupEntry("configuration.tar", "/etc + selected /data settings", bytes.Length, hash);
+        File.WriteAllText(Path.Combine(device, "manifest.json"), JsonSerializer.Serialize(new DeviceBackupManifest(
+            2, id, DateTimeOffset.UnixEpoch, cid, "absent", boot, [entry], "fixture", true, "configuration")));
+        var system = Directory.CreateDirectory(Path.Combine(root, "SystemBackups", id)).FullName;
+        var disks = new[] { "mmcblk0", "mmcblk0boot0", "mmcblk0boot1" }
+            .Select(n => new SystemBackupDevice(n, "/dev/" + n, bytes.Length, 1, 512, 512)).ToArray();
+        foreach (var disk in disks) File.WriteAllBytes(Path.Combine(system, disk.FileName), bytes);
+        var inventory = new SystemBackupInventory(1, cid, boot, ImeiEngine.FirmwareHash, hash, bytes.Length,
+            false, "ROOT_NOT_RAM", "live-non-atomic", disks, [new("mmcblk0p1", "fixture", 1, 0, 1)]);
+        File.WriteAllText(Path.Combine(system, "manifest.json"), JsonSerializer.Serialize(new SystemBackupManifest(
+            1, id, DateTimeOffset.UnixEpoch, inventory, inventory.Capture,
+            disks.Select(d => new SystemBackupFile(d.FileName, d.Source, d.Bytes, hash)).ToArray(),
+            disks.Select(d => new SystemBackupChunk(d.Name, 0, d.Bytes, hash)).ToArray(), true, "fixture", "fixture"), options));
+        var pending = Path.Combine(root, ZteImeiStudio.Windows.Features.AdbToggleTransaction.PendingName);
+        File.WriteAllText(pending, "pending ADB intent");
+        foreach (var (operation, path) in new[] {
+            (ModemOperation.VerifyDeviceBackup, Path.Combine(device, entry.Name)),
+            (ModemOperation.VerifySystemBackup, Path.Combine(system, disks[0].FileName)) })
+        {
+            var request = new OperationRequest(operation, new Dictionary<string,string> { ["id"] = id });
+            check((await service.RunAsync(request)).Success, operation+" verifies a complete local backup while ADB is pending");
+            using (var file = File.OpenWrite(path)) file.WriteByte(1);
+            var corrupt = await service.RunAsync(request);
+            check(!corrupt.Success && corrupt.Message.Contains("SHA", StringComparison.OrdinalIgnoreCase),
+                operation+" reports corruption of same-length local data");
+        }
+        check(File.ReadAllText(pending) == "pending ADB intent" && !(await service.GetDeviceSnapshotAsync()).IsConnected,
+            "offline verification preserves the pending device operation and connection state");
+    }
+
     public static async Task Main(string[] args)
     {
         var root = Path.GetFullPath(args.Single()); Directory.CreateDirectory(root);
@@ -76,6 +117,7 @@ internal static class DiagnosticExportTests
         Check(new FileInfo(Path.Combine(rotationRoot,"Diagnostics","Application","activity.previous.jsonl")).Length==DiagnosticsExporter.SegmentLimit && new FileInfo(Path.Combine(rotationRoot,"Diagnostics","Application","activity.jsonl")).Length<16384,"journal rotates at fixed bound");
         // Actual service dispatch: no SSH connection, no ADB process, no resources.
         var serviceRoot=Path.Combine(root,"service");var service=new WindowsModemService(serviceRoot,Path.Combine(root,"no-resources"));
+        await CheckLocalBackupDispatch(Path.Combine(root, "offline-backups"), Check);
         var rejected=await service.RunAsync(new(ModemOperation.RefreshAgent,new Dictionary<string,string>{{"agent_password",secret}}));
         Check(!rejected.Success,"disconnected action records its real failure");
         var log=typeof(WindowsModemService).GetMethod("Log",BindingFlags.NonPublic|BindingFlags.Instance)!;

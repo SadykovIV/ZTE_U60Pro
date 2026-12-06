@@ -110,7 +110,6 @@ public sealed partial class WindowsModemService
 
     private partial async Task<string> RunOtherExtendedAsync(OperationRequest request,CancellationToken ct)
     {
-        if (request.Operation is not (ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics)) RequireSsh();
         var p = request.Parameters;
         switch (request.Operation)
         {
@@ -227,23 +226,11 @@ public sealed partial class WindowsModemService
                 var path = await backup.CreateAsync(ct, Param(p,"backup_kind","all"));
                 return "Бэкап данных модема создан и проверен: " + path;
             }
-            case ModemOperation.VerifyDeviceBackup:
-            {
-                var manifest = await DeviceBackupManager.VerifyStoredAsync(_storage,Param(p,"id"),ct);
-                return "Бэкап проверен: " + manifest.Files.Length + " файлов, " +
-                    manifest.Files.Sum(x => x.Bytes).ToString("N0") + " байт.";
-            }
             case ModemOperation.CreateSystemBackup:
             {
                 var backup = await new SystemBackupManager(_ssh!, _features!, _storage).CreateAsync(ct);
                 return "Образ системы создан и проверен: " + backup.Path +
                     ". Снимок работающего модема не атомарен; восстановление через приложение недоступно.";
-            }
-            case ModemOperation.VerifySystemBackup:
-            {
-                var manifest = await SystemBackupManager.VerifyStoredAsync(_storage, Param(p, "id"), ct);
-                return "Образ системы проверен: " + manifest.Files.Length + " областей eMMC, " +
-                    manifest.Files.Sum(x => x.Bytes).ToString("N0") + " байт; " + manifest.Capture + ".";
             }
             case ModemOperation.RestoreDeviceBackup:
                 throw new NotSupportedException("Автоматическое восстановление этой копии не предусмотрено. Файлы сохранены для ручного восстановления.");
@@ -253,8 +240,6 @@ public sealed partial class WindowsModemService
                 return "Диагностические утилиты: " + (diag.Selected.Count == 0 ? "не установлены" : string.Join(", ",diag.Selected)) +
                     "; свободно на /data: " + (diag.FreeKiB/1024) + " МиБ.";
             }
-            case ModemOperation.ExportDiagnostics:
-                return await ExportLocalDiagnosticsAsync(ct);
             case ModemOperation.RebootDevice:
             {
                 foreach (var name in new[] { "imei-pending.json", "pending.json", "setup-pending.json", OnboardingEngine.CleanupPendingName, "adb-access-pending.json", "system-restore-pending.json" })

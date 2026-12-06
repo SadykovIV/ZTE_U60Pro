@@ -59,7 +59,9 @@ test -f /usr/bin/zte_topsw_mdm && test ! -L /usr/bin/zte_topsw_mdm && test "$(st
     func status() throws -> ADBControlStatus {
         if engine.fm.fileExists(atPath: pendingURL.path) {
             let (bytes, truncated) = try DiagnosticArchive.readRegular(root: engine.root, relative: "adb-toggle-pending.json", limit: 4096)
-            let pending = try JSONDecoder().decode(ADBControlPending.self, from: bytes)
+            guard let pending = try? JSONDecoder().decode(ADBControlPending.self, from: bytes) else {
+                throw IMEIError.message("Сначала проверьте журнал переключения ADB. Формат журнала повреждён.")
+            }
             try require(!truncated && pending.schema == 1 && pending.token.range(of: #"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"#, options: .regularExpression) != nil && pending.cid.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil && UUID(uuidString: pending.boot) != nil && Self.known(firmware: pending.firmware, router: pending.router), "Некорректная сохранённая операция ADB")
             let current = try engine.measuredIdentity()
             try require(current.identity.cid == pending.cid && current.identity.firmwareHash == pending.firmware && current.routerHash == pending.router, "Устройство изменилось во время восстановления ADB")

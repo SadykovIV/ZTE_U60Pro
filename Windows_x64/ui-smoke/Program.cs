@@ -7,9 +7,8 @@ using Avalonia.Styling;
 using Avalonia.Themes.Simple;
 using Avalonia.Threading;
 using ZteImeiStudio.Windows;
-using ZteImeiStudio.Windows.Research;
 
-var previewRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../dist/ui-preview"));
+var previewRoot = args.Length == 1 ? Path.GetFullPath(args[0]) : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../dist/ui-preview"));
 Directory.CreateDirectory(previewRoot);
 using var session = HeadlessUnitTestSession.StartNew(typeof(SmokeApp));
 await session.Dispatch(() =>
@@ -18,6 +17,13 @@ await session.Dispatch(() =>
     var modem = new FakeModem();
     var window = new MainWindow(modem, persistPreferences: false);
     window.Show();
+    try { RunWindowChecks(window, modem); }
+    finally { window.Close(); Pump(); }
+}, CancellationToken.None);
+Console.WriteLine("Previews: " + previewRoot);
+
+void RunWindowChecks(MainWindow window, FakeModem modem)
+{
     Pump();
     Assert(window.Title == "ZTE U60Pro Manager", "new product name");
     var pages = new (string Title, string[] Sections)[]
@@ -26,10 +32,11 @@ await session.Dispatch(() =>
         ("Launcher", ["Информация о модеме", "Управление VPN"]),
         ("IMEI", ["Смена IMEI", "Бэкапы IMEI"]),
         ("TTL", ["Настройки TTL"]),
-        ("VPN", ["Состояние VPN"]),
+        ("VPN", ["Управление VPN"]),
         ("Приложения", ["Установлено", "Каталог", "Terminal"]),
         ("Администрирование", ["Доступы", "Бэкапы", "Журнал действий"]),
         ("О модеме", ["Об устройстве", "Память"]),
+        ("eSIM", ["Профили"]),
     };
     for (var index = 0; index < pages.Length; index++)
     {
@@ -46,6 +53,8 @@ await session.Dispatch(() =>
     // Unverified installed software remains removable; it never enters the verified catalog.
     Click(window, b => b.Name == "Navigation5");
     Click(window, b => b.Content?.ToString() == "Установлено");
+    Pump();
+    Click(window, b => b.Content?.ToString() == "Обновить список");
     Pump();
     Assert(Label(window, "tcpdump · 4.99.4-1"), "installed app remains visible outside verified catalog");
     Click(window, b => b.Content?.ToString() == "Каталог");
@@ -122,29 +131,25 @@ await session.Dispatch(() =>
     window.Close();
     Assert(modem.TerminalDisposals == 2, "terminal sessions disposed");
     Localization.SetLanguage("ru", persist: false);
-    var researchModem = new FakeModem { Connected = false };
-    var researchWindow = new MainWindow(researchModem, persistPreferences: false);
-    researchWindow.Show(); Pump();
-    Click(researchWindow, b => b.Name == "Section0-1");
-    var collect = researchWindow.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "CollectFirmwareResearch");
-    Assert(collect.IsEnabled, "research is enabled on an unprepared/disconnected modem");
-    var labels = researchWindow.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
-    Assert(labels.Contains("1. Проверить устройство") && !labels.Contains("Подключение к модему"), "research is isolated in preparation diagnostics");
-    collect.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-    Assert(researchModem.ResearchCollections == 1 && researchWindow.GetLogicalDescendants().OfType<Button>().Count(b => b.Content?.ToString() == "Сохранить диагностический ZIP") == 1 && !researchWindow.GetLogicalDescendants().OfType<Button>().Any(b => b.Content?.ToString() == "Экспортировать ZIP"), "research returns exportable result without a connection");
-    researchWindow.GetLogicalDescendants().OfType<Expander>().Single(e => e.Header?.ToString() == "Результаты исследования").IsExpanded = true;
-    var researchScroll = researchWindow.GetLogicalDescendants().OfType<ScrollViewer>().First(sv => sv.Content is StackPanel panel && panel.Children.OfType<Border>().Any());
-    researchScroll.Offset = new Vector(0, 735); Pump(); Capture(researchWindow, "ru-firmware-research.png");
-    researchWindow.GetLogicalDescendants().OfType<ComboBox>().Single(box => box.Name == "LanguagePicker").SelectedIndex = 1; Pump();
-    Assert(Label(researchWindow, "1. Check device"), "research heading translated");
-    researchWindow.GetLogicalDescendants().OfType<Expander>().Single(e => e.Header?.ToString() == "Research results").IsExpanded = true;
-    researchScroll = researchWindow.GetLogicalDescendants().OfType<ScrollViewer>().First(sv => sv.Content is StackPanel panel && panel.Children.OfType<Border>().Any());
-    researchScroll.Offset = new Vector(0, 735); Pump(); Capture(researchWindow, "en-firmware-research.png");
-    researchWindow.Close(); Localization.SetLanguage("ru", persist: false);
-    Console.WriteLine("PASS firmware research placement, disconnected collection, results/export and RU/EN previews");
-    Console.WriteLine("PASS Avalonia headless: 8 pages/18 sections, RU/EN, verified catalog, SSH file pickers, About links, terminal lifecycle, 8 previews");
-}, CancellationToken.None);
-Console.WriteLine("Previews: " + previewRoot);
+    var diagnostics = new MainWindow(new FakeModem { Connected = false }, persistPreferences: false);
+    diagnostics.Show();
+    try
+    {
+        Click(diagnostics, b => b.Name == "Section0-1");
+        foreach (var languageIndex in new[] { 0, 1 })
+        {
+            diagnostics.GetLogicalDescendants().OfType<ComboBox>().Single(b => b.Name == "LanguagePicker").SelectedIndex = languageIndex;
+            Pump();
+            var buttons = diagnostics.GetLogicalDescendants().OfType<Button>().ToList();
+            Assert(buttons.Single(b => b.Name == "CollectFirmwareAdaptation").IsEnabled == false, "adaptation requires SSH");
+            Assert(buttons.Single(b => b.Content?.ToString() == Localization.Translate("Сохранить логи и журналы")).IsEnabled, "offline logs remain exportable");
+            Capture(diagnostics, (languageIndex == 0 ? "ru" : "en") + "-diagnostics.png");
+        }
+    }
+    finally { diagnostics.Close(); }
+    Localization.SetLanguage("ru", persist: false);
+    Console.WriteLine($"PASS {pages.Length} pages, {pages.Sum(p => p.Sections.Length)} sections, RU/EN, catalog, SSH key pickers, About, terminal and diagnostics");
+}
 
 void Capture(Window window, string name)
 {
@@ -154,9 +159,9 @@ void Capture(Window window, string name)
 }
 static void Pump() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
 static bool Label(Window window, string text) => window.GetLogicalDescendants().OfType<TextBlock>().Any(label => label.Text == text);
-static void Click(Window window, Func<Button, bool> predicate)
+static void Click(Window window, Func<Button, bool> predicate, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(predicate))] string? description = null)
 {
-    var button = window.GetLogicalDescendants().OfType<Button>().FirstOrDefault(predicate) ?? throw new Exception("UI button not found");
+    var button = window.GetLogicalDescendants().OfType<Button>().FirstOrDefault(predicate) ?? throw new Exception("UI button not found: " + description);
     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 }
 static void Assert(bool condition, string label) { if (!condition) throw new Exception("UI smoke failed: " + label); }
@@ -168,16 +173,6 @@ public sealed class SmokeApp : Application
 }
 internal sealed class FakeModem : IModemService
 {
-    public int ResearchCollections { get; private set; }
-    public Task<ResearchReport> CollectFirmwareResearchAsync(IReadOnlyDictionary<string,string> parameters,IProgress<ResearchProgress>? progress,CancellationToken ct=default)
-    {
-        ResearchCollections++;
-        var features = new[] {
-            new ResearchFeatureResult("imei",new("Смена IMEI","IMEI change"),"unknown",[new("Профиль прошивки не подтверждён.","Firmware profile is not confirmed.")],new("Структура NV/EFS требует дополнительного исследования.","NV/EFS layout needs further investigation.")),
-            new ResearchFeatureResult("ttl",new("Операции TTL","TTL operations"),"prerequisites_met",[],new("Проверены необходимые модули; правила не изменялись.","Required modules found; rules were not changed.")),
-            new ResearchFeatureResult("vpn",new("Установка VPN","VPN installation"),"blocked",[new("Интерфейс TUN недоступен.","TUN interface is unavailable.")],new("Компоненты VPN не устанавливались.","VPN components were not installed.")) };
-        return Task.FromResult(new ResearchReport(1,"synthetic-preview",DateTimeOffset.UtcNow.AddSeconds(-20),DateTimeOffset.UtcNow,"partial","ADB",null,"1.21.0",1,[],features,["Synthetic UI fixture — no modem contacted."],new string('a',64),"ADB"));
-    }
     public bool Connected { get; set; } = true;
     public int TerminalOpens { get; private set; }
     public int TerminalDisposals { get; private set; }

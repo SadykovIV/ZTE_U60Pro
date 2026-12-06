@@ -194,7 +194,7 @@ private final class FakeRunner: ResearchProcessRunning {
         try check(unsupported.allSatisfy { $0.state == "blocked" }, "A known firmware profile excluded by current operation is a confirmed blocker")
         let bundledResources = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources")
         let bundled = try ResearchSpecification.load(bundledResources)
-        try check(bundled.probes.count == 58 && bundled.features.count == 19 && bundled.revision == 15 && bundled.observations?.count == 76, "Bundled reviewed specification")
+        try check(bundled.probes.count == 58 && bundled.features.count == 19 && bundled.revision == 16 && bundled.observations?.count == 76, "Bundled reviewed specification")
         var values = [String: [String: String]]()
         for feature in bundled.features { for requirement in feature.requirements where requirement.profiles == nil || requirement.profiles!.contains("b31") { values[requirement.probe, default: [:]][requirement.fact] = requirement.equals } }
         values["boot-protection"]?["restore_readiness"] = "not-assessed"
@@ -218,6 +218,10 @@ private final class FakeRunner: ResearchProcessRunning {
             try check(FirmwareResearchCollector.profile(bundled, results:profileResults(id)) == id, "Measured identity selects " + id)
         }
         try check(Set(bundled.features.filter { $0.profiles.contains("b27") }.map(\.id)) == Set(["ttl", "vpn", "physical-euicc"]), "B27 identity only selects implemented firmware-dependent adapters")
+        try check(FirmwareResearchCollector.profile(bundled, results: profileResults("b29")) == "b29",
+                  "Measured B29 image, router and architecture match the survey")
+        try check(Set(bundled.features.filter { $0.profiles.contains("b29") }.map(\.id)) == Set(["ttl","vpn"]),
+                  "B29 classification only selects the measured adapters")
         var b27Facts = [String: [String: String]]()
         for feature in bundled.features { for requirement in feature.requirements where requirement.profiles == nil || requirement.profiles!.contains("b27") { b27Facts[requirement.probe, default: [:]][requirement.fact] = requirement.equals } }
         for probe in profileResults("b27") { b27Facts[probe.id, default: [:]].merge(probe.facts) { _, measured in measured } }

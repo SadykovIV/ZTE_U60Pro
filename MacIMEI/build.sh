@@ -16,6 +16,10 @@ script_pin=re.search(r'static let dashboardInstallerSHA256 = "([a-f0-9]{64})"',s
 if not script_pin: raise SystemExit('Dashboard release pin is not finalized')
 for path,expected in [('Resources/Onboarding/zte-agent',pin),('Resources/Esim/zte-agent-esim',pin),('Resources/AgentDashboardInstall/dashboard.sh',script_pin.group(1))]:
  if hashlib.sha256((root/path).read_bytes()).hexdigest()!=expected: raise SystemExit('Release resource mismatch: '+path)
+research_source=(root/'Sources/FirmwareResearch.swift').read_text()
+research_pins=re.findall(r'static let expectedSHA256 = "([a-f0-9]{64})"',research_source)
+if research_pins != [hashlib.sha256((root/'Resources/FirmwareResearch/probes.json').read_bytes()).hexdigest()]:
+ raise SystemExit('Firmware research specification release pin mismatch')
 support_source=(root/'Sources/FirmwareSupport.swift').read_text()
 support_pin=re.search(r'static let helperSHA256 = "([a-f0-9]{64})"',support_source)
 if not support_pin or hashlib.sha256((root/'Resources/FirmwareSupport/collect.sh').read_bytes()).hexdigest()!=support_pin.group(1): raise SystemExit('Firmware support helper release pin mismatch')

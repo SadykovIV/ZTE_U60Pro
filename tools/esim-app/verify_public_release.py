@@ -2,7 +2,7 @@
 """Verify the source bundle and its pinned public build dependencies."""
 from pathlib import Path
 import hashlib, json, re, subprocess, tarfile
-from package_resources import BASELINE_DEPENDENCIES_SHA, BASELINE_REF
+from package_resources import BASELINE_DEPENDENCIES_SHA, BASELINE_REF, LPAC_VERSION_HEADER, lpac_version_header
 ROOT = Path(__file__).resolve().parents[2]
 MAC = ROOT / 'MacIMEI/Resources'
 WIN = ROOT / 'Windows_x64/Resources'
@@ -53,10 +53,16 @@ def main(receipt_name='public-release-verification.json'):
                 # The pinned manifest digest above authenticates the archive name, URL and checksum together.
                 dependency_snapshot={'path':member.name,'sha256':BASELINE_DEPENDENCIES_SHA,'source_ref':BASELINE_REF,'archive_sha256':baseline['sha256'],'current_metadata_may_change':True}
             else:
-                need((ROOT/member.name).is_file() and (ROOT/member.name).read_bytes()==data,'Source correspondence mismatch '+member.name)
+                if member.name == LPAC_VERSION_HEADER:
+                    expected = lpac_version_header(ROOT)
+                else:
+                    source = ROOT/member.name
+                    need(source.is_file(), 'Missing source '+member.name)
+                    expected = source.read_bytes()
+                need(expected == data, 'Source correspondence mismatch '+member.name)
                 current_matches+=1
             need(str(ROOT).encode() not in data and str(Path.home()).encode() not in data,'Host path in source archive')
-        for name in ['tools/build.py','tools/esim-app/build_runtime.py','tools/removable-euicc/certs/gsma-rsp-roots.pem','third_party/lpac/src/applet/version.h','ModemAgent/agent/src/esim/radio.rs','MacIMEI/Resources/VPN/manager.sh','LICENSE-SCOPE.md','tools/removable-euicc/device/component.json','tools/removable-euicc/device/COMPONENT-NOTICE.txt']:
+        for name in [LPAC_VERSION_HEADER,'third_party/lpac/src/version.h.in','third_party/lpac/cmake/git-version.cmake','tools/build.py','tools/esim-app/build_runtime.py','tools/removable-euicc/certs/gsma-rsp-roots.pem','third_party/lpac/src/applet/version.h','ModemAgent/agent/src/esim/radio.rs','MacIMEI/Resources/VPN/manager.sh','LICENSE-SCOPE.md','tools/removable-euicc/device/component.json','tools/removable-euicc/device/COMPONENT-NOTICE.txt']:
             need(name in names,'Missing build input '+name)
     need(dependency_snapshot is not None and current_matches==count-1,'Missing bounded dependency snapshot')
     component_path=ROOT/'tools/removable-euicc/device/component.json'

@@ -28,14 +28,15 @@ private final class Probe: RemoteTransport {
         var count = 0
         func test(_ title: String, _ work: () throws -> Void) throws { try work(); count += 1; print("PASS " + title) }
         func engine(_ probe: Probe) throws -> ModemEngine { try ModemEngine(root: temp.appendingPathComponent(UUID().uuidString), resources: temp, connection: Connection(host: "192.168.0.1", port: "2222", keyPath: "/dev/null", knownHostsPath: "/dev/null"), transport: probe) }
-        try test("Unknown firmware permits diagnostics while the write identity guard still refuses") {
+        try test("Unknown firmware retains its measured identity during read-only diagnostics") {
             let probe = Probe(); probe.unknown = true
             let e = try engine(probe)
-            try reject { _ = try e.identity() }
+            let (before, _) = try e.identity()
+            try check(before.firmwareHash == String(repeating: "a", count: 64), "Unknown image was replaced by a known identity")
             let report = try e.locked { try ModemInformationManager(engine: e).collectDiagnostics() }
             try check(report.files.allSatisfy { $0.status == 0 } && report.warnings?.isEmpty == false, "Unknown firmware not diagnosed")
             try check(!e.connection.skipFirmwareCheck && !probe.calls.contains(where: { $0.contains("zte_nv") || $0.contains("reboot") || $0.contains("iptables-restore") }), "Probe changed policy or device")
-            try reject { _ = try e.identity() }
+            try check(try e.identity().0 == before, "Collection changed the measured identity")
         }
         try test("Offline and rebooted devices preserve partial reports with explicit warnings") {
             let offline = Probe(); offline.fail = true
@@ -146,7 +147,7 @@ private final class Probe: RemoteTransport {
             let probe = Probe()
             let actual = try engine(probe)
             let report = try actual.locked { try ModemInformationManager(engine: actual).collectDiagnostics(logsOnly: true) }
-            try check(report.files.map(\.name) == ["system.log", "kernel.log", "setup-state.txt", "services.txt", "vpn.log", "vpn-runtime.txt"], "Log collection included firmware survey")
+            try check(report.files.map(\.name) == ["system.log", "kernel.log", "setup-state.txt", "adb-transaction.txt", "services.txt", "vpn.log", "vpn-runtime.txt"], "Log collection included firmware survey")
             try check(!probe.calls.contains { $0.contains("ubus -v list") || $0.contains("opkg list") || $0.contains("iptables-save") || $0.contains("zte_nv") }, "Unrelated operation was executed")
         }
         try test("Logs ZIP ignores saved firmware research and includes installer errors while hashes remain valid") {

@@ -18,7 +18,7 @@ public sealed record ResearchObservation(string Id,ResearchText Title,string Pro
 public sealed record ResearchObservationResult(string Id,ResearchText Title,string Probe,string Fact,string Status,string? Value,string SourceStatus,int? ExitCode);
 public sealed record ResearchSpec(int SchemaVersion,int Revision,ResearchProfile[] Profiles,ResearchProbe[] Probes,ResearchFeature[] Features,ResearchObservation[]? Observations=null)
 {
-    public const string ExpectedSpecificationSha256="983086f40b7d4ea4065b2a1ac097e19d25bfdc9fde9771d9c133f3aa65596404";
+    public const string ExpectedSpecificationSha256="0b6f68b34d3369b4828b531217a557d321f3077a7c29ed70c8fb25d6d87dbed5";
     public string? Sha256 { get; private set; }
     public static readonly JsonSerializerOptions Json=new() { PropertyNameCaseInsensitive=true,PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true };
     public static ResearchSpec Load(string path)
@@ -219,12 +219,16 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
     public static ResearchObservationResult[] Observe(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results)
     {
         var definitions=(spec.Observations??[]).ToList();
-        foreach(var probe in results.Where(x=>spec.Probes.Any(p=>p.Id==x.Id)))
-            foreach(var fact in probe.Facts.Keys)
-                if(!definitions.Any(x=>x.Probe==probe.Id && x.Fact==fact))definitions.Add(new(probe.Id+":"+fact,probe.Title,probe.Id,fact));
+        var supported = spec.Probes.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var observed = definitions.Select(o => (o.Probe, o.Fact)).ToHashSet();
+        var byId = results.ToLookup(p => p.Id, StringComparer.Ordinal);
+        foreach (var probe in results.Where(p => supported.Contains(p.Id)))
+            foreach (var fact in probe.Facts.Keys)
+                if (observed.Add((probe.Id, fact)))
+                    definitions.Add(new(probe.Id+":"+fact, probe.Title, probe.Id, fact));
         return definitions.Select(item=>
         {
-            var probe=results.SingleOrDefault(x=>x.Id==item.Probe);
+            var probe=byId[item.Probe].SingleOrDefault();
             var value=probe is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0}?probe.Facts.GetValueOrDefault(item.Fact):null;
             var status=value is null or "unknown" or "not-assessed" or "not-performed" or "conflicting"?"not-assessed":value is "missing" or "absent"?"absent":"known";
             return new ResearchObservationResult(item.Id,item.Title,item.Probe,item.Fact,status,status=="not-assessed"?null:value,probe?.Status??"skipped",probe?.ExitCode);

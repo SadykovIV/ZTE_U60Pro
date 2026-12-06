@@ -33,7 +33,7 @@ public sealed partial class WindowsModemService
 
     private partial async Task<string> RunExtendedAsync(OperationRequest request, CancellationToken ct)
     {
-        if (request.Operation is not (ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics)) RequireSsh();
+        RequireSsh();
         var p = request.Parameters;
         switch (request.Operation)
         {

@@ -8,11 +8,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import tomllib
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
 LPAC = ROOT / 'third_party/lpac'
+LPAC_VERSION_HEADER = 'third_party/lpac/src/version.h'
 CERT = ROOT / 'tools/removable-euicc/certs/gsma-rsp-roots.pem'
 CERT_SHA = '7364a2ac4d2b5f77c1b83ee7e1c535e8fc806c67ee42e73ad97c35464d203477'
 BASELINE_REF = '8ce1a853b7ddaafbc84e4227a37dab077e7989f4'
@@ -42,6 +44,19 @@ def baseline_dependencies():
     if sha(result.stdout) != BASELINE_DEPENDENCIES_SHA:
         raise SystemExit('Baseline dependency snapshot identity mismatch')
     return result.stdout
+
+
+def lpac_version_header(root):
+    """Use the lpac build recipe, including when verifying a clean source tree."""
+    installed = root / LPAC_VERSION_HEADER
+    with tempfile.TemporaryDirectory() as temp:
+        header = Path(temp) / 'version.h'
+        subprocess.run(['cmake', '-DSRC=' + str(installed.with_suffix('.h.in')), '-DDST=' + str(header),
+                        '-P', str(root / 'third_party/lpac/cmake/git-version.cmake')], check=True)
+        data = header.read_bytes()
+    if installed.exists() and installed.read_bytes() != data:
+        raise ValueError('Generated lpac version.h differs from its build recipe')
+    return data
 
 
 def source_archive():
@@ -86,12 +101,14 @@ def source_archive():
             if not path.is_file() or path.is_symlink() or {'target','.git','node_modules','__pycache__'}.intersection(rel.parts):continue
             if path.suffix in {'.pyc','.o','.a','.so','.log'} or path.name=='.DS_Store':continue
             items[str(rel)]=path
-    dependency_snapshot = baseline_dependencies()
+    overrides = {'tools/dependencies.json': baseline_dependencies(), LPAC_VERSION_HEADER: lpac_version_header(ROOT)}
+    for name in overrides:
+        items[name] = ROOT / name
     import gzip
     output=io.BytesIO()
     with gzip.GzipFile(fileobj=output,mode='wb',filename='',mtime=0) as gz, tarfile.open(fileobj=gz,mode='w') as archive:
         for name,path in sorted(items.items()):
-            data=dependency_snapshot if name=='tools/dependencies.json' else path.read_bytes()
+            data=overrides[name] if name in overrides else path.read_bytes()
             info=tarfile.TarInfo(name);info.size=len(data);info.mode=0o644;info.mtime=0
             archive.addfile(info,io.BytesIO(data))
     return output.getvalue(),len(items)

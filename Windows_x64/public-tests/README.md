@@ -1,24 +1,21 @@
 # Public Windows checks
 
 These fixtures use synthetic values and fake transports. They neither connect
-to a modem nor exercise real profile mutations. The UI suites execute the actual
-Avalonia assembly on macOS arm64; they do not verify Windows OS runtime.
+to a modem nor exercise real profile mutations. The UI tests cover the production Avalonia window with a fake modem. The preview harness can run on macOS arm64 or Windows x64. See the [UI smoke instructions](../ui-smoke/README.md).
 
 From the repository root, with public resources already built and synced:
 
 ```sh
 python3 Windows_x64/sync_public_resources.py --check
-dotnet build Windows_x64/src/ZteImeiStudio.Windows.csproj -c Debug -r osx-arm64 \
-  --self-contained false -p:PublishSingleFile=false -p:NuGetAudit=false \
-  -p:NuGetLockFilePath="$PWD/Windows_x64/ui-smoke/host.packages.lock.json" \
-  -p:RestoreLockedMode=true
 dotnet run --project Windows_x64/tests/WindowsCoreTests.csproj
 dotnet run --project Windows_x64/research-tests/ResearchTests.csproj
 dotnet run --project Windows_x64/card-recovery-tests/CardRecoveryTests.csproj -- "$PWD"
 dotnet run --project Windows_x64/esim-tests/EsimTests.csproj
 dotnet run --project Windows_x64/card-recovery-pages-tests/PageTests.csproj
-dotnet run --project Windows_x64/ui-smoke/UiSmoke.csproj
+dotnet run --project Windows_x64/tests-ui/DiagnosticUiTests.csproj
 ```
+
+For screen localization, `python3 Windows_x64/tests/run_screen_localization.py` runs synthetic installs by default. Set any of `ZTE_SCREEN_TEST_ORIGINAL` (B31), `ZTE_SCREEN_TEST_B28`, `ZTE_SCREEN_TEST_B04` or `ZTE_B27_STOCK_UI` to an original UI file to check its full input and patched output in memory. Each capture is independent.
 
 The backup test uses only `test-only-backup-key-suffix`. Launcher tests check
 old public VPN status-only recognition, refusal of unknown agents before VPN

@@ -79,6 +79,8 @@ npm run build
 ```
 
 Для пересборки всей модемной цепи без `.app` выполните из корня `python3 tools/build.py --modem-only --tests`. Этот запуск также проверяет чистую переустановку и восстановление прерванной подготовки на изолированных файловых системах. Отдельная сборка агента использует текущие закреплённые runtime eSIM и хэш VPN-контроллера.
+Архив `Esim/eSIM-sources.tar.gz` также содержит клиентские файлы, нужные для проверки соответствия, в том числе `VPNSettings.swift` и `FirmwareRadioSupport.cs`. После изменений этих файлов обновите архив и его манифесты через `tools/esim-app/package_resources.py` с агентом и сверенным SHA-256. Заголовок версии lpac собирается из шаблона через CMake. Команды `python3 Windows_x64/sync_public_resources.py --check` и `python3 tools/esim-app/verify_public_release.py` проверяют обе копии и соответствие исходному дереву перед сборкой клиентов.
+
 Если меняете контроллер или его встроенные shell-ресурсы, выполняйте полную
 сборку из корня, чтобы обновить всю цепочку хэшей. Пересборка иной версией
 компилятора может изменить бинарные хэши; это не бит-в-бит воспроизводимый релиз.
@@ -87,7 +89,7 @@ npm run build
 
 ```sh
 python3 MacIMEI/tools/check_diagnostics.py
-python3 MacIMEI/tools/check_diagnostics.py AppTests BackupPatchTests
+python3 MacIMEI/tools/check_diagnostics.py FirmwareResearchTests BackupPatchTests
 python3 MacIMEI/Tests/test_component_cleanup.py
 python3 MacIMEI/Tests/test_onboarding_install.py
 python3 MacIMEI/Tests/test_onboarding_startup.py
@@ -97,13 +99,18 @@ python3 MacIMEI/Tests/test_agent_absence_proof.py
 python3 tools/esim-app/test_dashboard_installer.py
 python3 tools/esim-app/test_dashboard_migration_contract.py
 python3 MacIMEI/Tests/test_vpn_controller_upgrade.py
+python3 MacIMEI/Tests/test_vpn_lifecycle.py
 python3 MacIMEI/Tests/test_launcher_install.py
 python3 MacIMEI/DeviceHelpers/tests/run_tests.py
-(cd ModemAgent && cargo test --workspace --locked)
+(cd ModemAgent && cargo test --workspace --locked --features esim)
 (cd ModemAgent/web-app && npm test && npm run lint)
 python3 tools/esim-app/verify_public_release.py
 python3 tools/audit_public.py
 ```
+
+Для Windows клиентские сценарии и навигация перечислены в [public-tests](../Windows_x64/public-tests/README.md). Для замера обработки отчёта запустите `dotnet run --project Windows_x64/research-tests/ResearchTests.csproj -- --measure-observations`. Команда выводит число прочитанных элементов и SHA-256 результата.
+
+При изменении спецификации исследования сверьте её копии в ресурсах обоих клиентов и обновите закреплённый SHA-256 в Swift и C#. Сборка macOS проверяет соответствие файла исходному коду. Сверка Windows входит в `python3 Windows_x64/sync_public_resources.py --check`.
 
 Для shell-тестов очистки нужен Lua 5.3 или 5.4 в PATH; UCI, службы и файловая система модема заменены изолированными тестовыми реализациями. Тесты используют синтетические IMEI, EFS, CID и VPN-ссылки example.com.
 `ModemApplicationsTests` дополнительно требует `ZTE_SSCLASH_TEST_ASSET` с путём к

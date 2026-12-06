@@ -26,6 +26,11 @@ class BootstrapSnapshotTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         (self.root / 'tools').mkdir()
+        project = Path(__file__).resolve().parents[2]
+        for name in ('third_party/lpac/src/version.h.in', 'third_party/lpac/cmake/git-version.cmake'):
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((project / name).read_bytes())
         self.path = self.root / 'tools/dependencies.json'
         self.baseline = b'{"fixture": "pinned bootstrap"}\n'
         self.sha = hashlib.sha256(self.baseline).hexdigest()
@@ -60,6 +65,20 @@ class BootstrapSnapshotTests(unittest.TestCase):
         with patch.object(packaging.subprocess, 'run', side_effect=subprocess.CalledProcessError(128, ['git'])):
             with self.assertRaises(subprocess.CalledProcessError):
                 packaging.baseline_dependencies()
+
+    def test_archive_is_identical_before_and_after_lpac_build(self):
+        self.path.write_bytes(self.baseline)
+        clean, _ = packaging.source_archive()
+        name = 'third_party/lpac/src/version.h'
+        with tarfile.open(fileobj=io.BytesIO(clean)) as archive:
+            header = archive.extractfile(name).read()
+        local = self.root / name
+        self.assertFalse(local.exists())
+        local.write_bytes(header)
+        self.assertEqual(packaging.source_archive()[0], clean)
+        local.write_bytes(b'incorrect build header')
+        with self.assertRaises(ValueError):
+            packaging.source_archive()
 
     def test_extracted_archive_can_run_build_pin_tests_without_checkout(self):
         project = Path(__file__).resolve().parents[2]

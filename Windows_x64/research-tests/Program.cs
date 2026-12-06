@@ -9,7 +9,8 @@ using ZteImeiStudio.Windows.Research;
 var passed=0;
 void Check(bool condition,string name) { if(!condition)throw new Exception(name);Console.WriteLine("PASS "+name);passed++; }
 var bundled=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../Resources/FirmwareResearch/probes.json"));
-var productionSpec=ResearchSpec.Load(bundled);Check(productionSpec.Probes.Length==58 && productionSpec.Observations?.Length==76 && productionSpec.Features.Length==19 && productionSpec.Revision==15 && productionSpec.Sha256==ResearchSpec.ExpectedSpecificationSha256,"production probe contract matches pinned digest");
+if (args.Contains("--measure-observations")) { ObservationBenchmark.Run(ResearchSpec.Load(bundled)); return; }
+var productionSpec=ResearchSpec.Load(bundled);Check(productionSpec.Probes.Length==58 && productionSpec.Observations?.Length==76 && productionSpec.Features.Length==19 && productionSpec.Revision==16 && productionSpec.Sha256==ResearchSpec.ExpectedSpecificationSha256,"production probe contract matches pinned digest");
 var genericAccess=productionSpec.Features.Single(f=>f.Id=="generic-access");
 Check(genericAccess.Profiles.Length==0 && genericAccess.Requirements.All(r=>r.Fact!="tool_ubus" && r.Probe!="ubus-inventory" && r.Probe!="firmware-hashes"),"generic access observation has no firmware or vendor API dependency");
 Check(genericAccess.Requirements.Any(r=>r.Probe=="identity" && r.Fact=="root" && r.Expected=="1") && genericAccess.Requirements.Any(r=>r.Fact=="architecture" && r.Expected=="aarch64"),"generic access retains root and ARM64 prerequisites");
@@ -23,20 +24,41 @@ ResearchProbeResult[] ProfileResults(string id)
 }
 foreach(var id in new[]{"b31","b28","b04","b27"})Check(FirmwareResearchEngine.MatchProfile(productionSpec,ProfileResults(id))==id,"measured identity selects "+id);
 Check(productionSpec.Features.Where(f=>f.Profiles.Contains("b27")).Select(f=>f.Id).ToHashSet().SetEquals(["ttl","vpn","physical-euicc"]),"B27 only selects implemented firmware-dependent adapters");
-var b27Facts=new Dictionary<string,Dictionary<string,string>>();
-foreach(var feature in productionSpec.Features)
- foreach(var item in feature.Requirements.Where(r=>r.Profiles is null || r.Profiles.Contains("b27")))
- {if(!b27Facts.ContainsKey(item.Probe))b27Facts[item.Probe]=new();b27Facts[item.Probe][item.Fact]=item.Expected;}
-foreach(var probe in ProfileResults("b27"))
- foreach(var fact in probe.Facts)
- {if(!b27Facts.ContainsKey(probe.Id))b27Facts[probe.Id]=new();b27Facts[probe.Id][fact.Key]=fact.Value;}
-b27Facts["esim-components"]["native_isdr_access"]="not-assessed";
-b27Facts["boot-protection"]["restore_readiness"]="not-assessed";
-var b27Results=productionSpec.Probes.Select(p=>new ResearchProbeResult(p.Id,p.Title,p.Category,"","success",0,"","",0,DateTimeOffset.UtcNow,false,b27Facts.GetValueOrDefault(p.Id)??[])).ToArray();
+ResearchProbeResult[] MeasuredResults(string id)
+{
+    var facts = new Dictionary<string,Dictionary<string,string>>();
+    foreach (var item in productionSpec.Features.SelectMany(f=>f.Requirements)
+        .Where(r=>r.Profiles is null || r.Profiles.Contains(id)))
+    {
+        if (!facts.TryGetValue(item.Probe, out var group)) facts[item.Probe] = group = new();
+        group[item.Fact] = item.Expected;
+    }
+    foreach (var probe in ProfileResults(id))
+        foreach (var pair in probe.Facts) facts[probe.Id][pair.Key] = pair.Value;
+    facts["esim-components"]["native_isdr_access"] = "not-assessed";
+    facts["boot-protection"]["restore_readiness"] = "not-assessed";
+    return productionSpec.Probes.Select(p=>new ResearchProbeResult(p.Id,p.Title,p.Category,"","success",0,
+        "","",0,DateTimeOffset.UnixEpoch,false,facts.GetValueOrDefault(p.Id)??[])).ToArray();
+}
+var b27Results=MeasuredResults("b27");
 var b27Features=FirmwareResearchEngine.Evaluate(productionSpec,b27Results,FirmwareResearchEngine.MatchProfile(productionSpec,b27Results),"complete");
 Check(b27Features.Where(f=>new[]{"ttl","vpn","physical-euicc"}.Contains(f.Id)).All(f=>f.State=="prerequisites_met"),"B27 measured prerequisites select TTL, VPN and separately verified physical eUICC");
 Check(b27Features.Where(f=>new[]{"imei","modem-backup","full-backup","full-restore"}.Contains(f.Id)).All(f=>f.State=="blocked"),"B27 adapters do not grant DIAG or raw backup/restore compatibility");
 Check(b27Features.Single(f=>f.Id=="native-esim").State=="unknown","B27 identity never certifies built-in eSIM");
+var b29Results = MeasuredResults("b29");
+Check(FirmwareResearchEngine.MatchProfile(productionSpec,b29Results)=="b29","measured B29 recognized");
+foreach (var (probeId, fact, expectedVpn, expectedTtl) in new[] {
+    ("ipa-runtime", "ipacm_sha256", "blocked", "blocked"),
+    ("firmware-hashes", "mdm_sha256", "prerequisites_met", "blocked") })
+{
+    var changed = b29Results.Select(p => p.Id == probeId ? p with {
+        Facts = p.Facts.ToDictionary(kv => kv.Key, kv => kv.Key == fact ? "wrong" : kv.Value) } : p).ToArray();
+    var features = FirmwareResearchEngine.Evaluate(productionSpec, changed, "b29", "complete");
+    Check(features.Single(f=>f.Id=="vpn").State==expectedVpn && features.Single(f=>f.Id=="ttl").State==expectedTtl,
+        "B29 observations retain the per-component requirement for "+fact);
+}
+Check(FirmwareResearchEngine.Evaluate(productionSpec,b29Results,"b29","complete")
+    .Where(f=>f.Id is "vpn" or "ttl").All(f=>f.State=="prerequisites_met"),"B29 measured VPN and TTL prerequisites");
 var b28Profile=productionSpec.Profiles.Single(p=>p.Id=="b28");
 foreach(var (key,foreign) in new[]{("firmware_sha256",b28Profile.FirmwareSHA256!),("router_sha256",b28Profile.RouterSHA256),("mdm_sha256",b28Profile.IdentityRequirements!.Single().Expected)})
  foreach(var value in new[]{foreign,"not-assessed"})
@@ -161,6 +183,18 @@ var folder=Path.Combine(Path.GetTempPath(),"firmware-research-tests-"+Guid.NewGu
 try
 {
  var json=Path.Combine(folder,"latest.json");ResearchReportFiles.Save(report,json);var loaded=ResearchReportFiles.Load(json)!;var zipPath=Path.Combine(folder,"report.zip");ResearchReportFiles.Export(loaded,zipPath);
+ var oldPath = Path.Combine(folder, "revision-15.json");
+ var oldJson = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(json))!.AsObject();
+ oldJson["specificationRevision"] = 15;
+ oldJson["specificationSHA256"] = "983086f40b7d4ea4065b2a1ac097e19d25bfdc9fde9771d9c133f3aa65596404";
+ oldJson.Remove("observations");
+ File.WriteAllText(oldPath, oldJson.ToJsonString());
+ var oldBytes = File.ReadAllBytes(oldPath);
+ var oldReport = ResearchReportFiles.Load(oldPath)!;
+ var oldExport = JsonSerializer.Deserialize<ResearchReport>(ResearchReportFiles.BuildExportFiles(oldReport)["report.json"], ResearchSpec.Json)!;
+ Check(oldExport.SpecificationRevision == 15 && oldExport.SpecificationSHA256 == oldReport.SpecificationSHA256 &&
+       oldExport.Observations == null && oldExport.Probes.Length == loaded.Probes.Length && oldBytes.SequenceEqual(File.ReadAllBytes(oldPath)),
+       "older stored survey exports with its original revision, without rewriting the source");
  using var zip=ZipFile.OpenRead(zipPath);Check(zip.Entries.Any(e=>e.FullName=="REPORT_RU.md") && zip.Entries.Any(e=>e.FullName=="REPORT_EN.md") && zip.Entries.All(e=>!e.FullName.Contains("..")),"snapshot reload and bilingual ZIP structure");
  using var stream=zip.GetEntry("manifest.json")!.Open();using var manifest=JsonDocument.Parse(stream);
  foreach(var entry in manifest.RootElement.GetProperty("files").EnumerateArray()) { var file=zip.GetEntry(entry.GetProperty("path").GetString()!)!;using var data=file.Open();Check(Convert.ToHexStringLower(SHA256.HashData(data))==entry.GetProperty("sha256").GetString(),"ZIP checksum "+file.FullName); }

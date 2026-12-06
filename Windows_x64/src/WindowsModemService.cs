@@ -132,6 +132,27 @@ public sealed partial class WindowsModemService : IModemService
             throw new InvalidOperationException(AdbToggleTransaction.Unknown);
         if (_ssh is null || _features is null || _imei is null) throw new InvalidOperationException("Для этого действия сначала подключитесь к модему по SSH.");
     }
+    internal static bool CanRunWithoutConnection(ModemOperation operation) => operation is
+        ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics;
+
+    private async Task CheckDeviceOperationAsync(ModemOperation operation, CancellationToken cancellationToken)
+    {
+        if ((File.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName)) || Directory.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName))) &&
+            operation is not (ModemOperation.PrepareSsh or ModemOperation.InstallAgent or ModemOperation.Connect or ModemOperation.DiscoverConnections or
+                ModemOperation.RefreshDevice or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization or ModemOperation.RefreshLauncher or
+                ModemOperation.ReadImei or ModemOperation.RefreshTtl or ModemOperation.RefreshVpn or ModemOperation.RefreshVpnWifi or ModemOperation.LoadVpnIkev2 or
+                ModemOperation.RefreshApplications or ModemOperation.RefreshOpkg or ModemOperation.LoadOpkgFeeds or ModemOperation.RefreshAccess or
+                ModemOperation.CollectFirmwareAdaptation or
+                ModemOperation.RefreshDiagnostics or ModemOperation.VerifyBackupKey or ModemOperation.RefreshAdbState))
+            throw new InvalidOperationException("Сначала продолжите подготовку модема или установку агента.");
+        if (HasAdbTogglePending && operation is not
+            (ModemOperation.RefreshAdbState or ModemOperation.Connect or ModemOperation.DiscoverConnections or ModemOperation.CollectFirmwareAdaptation or ModemOperation.VerifyBackupKey))
+        {
+            await ReconcileAdbPendingAsync(cancellationToken);
+            if (HasAdbTogglePending) throw new InvalidOperationException(AdbToggleTransaction.Unknown);
+        }
+    }
+
     public async Task<OperationResult> RunAsync(OperationRequest request,CancellationToken cancellationToken = default)
     {
         if (!await _operation.WaitAsync(0,cancellationToken)) return new OperationResult(false,"Другая операция уже выполняется.");
@@ -143,24 +164,30 @@ public sealed partial class WindowsModemService : IModemService
             TraceDiagnosticOperation(request.Operation, "started");
             _operationValues = null;
             var p = request.Parameters;
-            UpdateFirmwarePolicy(p);
-            if ((File.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName)) || Directory.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName))) &&
-                request.Operation is not (ModemOperation.PrepareSsh or ModemOperation.InstallAgent or ModemOperation.Connect or ModemOperation.DiscoverConnections or
-                    ModemOperation.RefreshDevice or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization or ModemOperation.RefreshLauncher or
-                    ModemOperation.ReadImei or ModemOperation.RefreshTtl or ModemOperation.RefreshVpn or ModemOperation.RefreshVpnWifi or ModemOperation.LoadVpnIkev2 or
-                    ModemOperation.RefreshApplications or ModemOperation.RefreshOpkg or ModemOperation.LoadOpkgFeeds or ModemOperation.RefreshAccess or
-                    ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics or ModemOperation.CollectFirmwareAdaptation or
-                    ModemOperation.RefreshDiagnostics or ModemOperation.VerifyBackupKey or ModemOperation.RefreshAdbState))
-                throw new InvalidOperationException("Сначала продолжите подготовку модема или установку агента.");
-            if (HasAdbTogglePending && request.Operation is not
-                (ModemOperation.RefreshAdbState or ModemOperation.Connect or ModemOperation.DiscoverConnections or ModemOperation.ExportDiagnostics or ModemOperation.CollectFirmwareAdaptation or ModemOperation.VerifyBackupKey))
+            if (!CanRunWithoutConnection(request.Operation))
             {
-                await ReconcileAdbPendingAsync(cancellationToken);
-                if (HasAdbTogglePending) throw new InvalidOperationException(AdbToggleTransaction.Unknown);
+                UpdateFirmwarePolicy(p);
+                await CheckDeviceOperationAsync(request.Operation, cancellationToken);
             }
             string result;
             switch (request.Operation)
             {
+                case ModemOperation.VerifyDeviceBackup:
+                {
+                    var manifest = await DeviceBackupManager.VerifyStoredAsync(_storage,Param(p,"id"),cancellationToken);
+                    result = "Бэкап проверен: " + manifest.Files.Length + " файлов, " +
+                        manifest.Files.Sum(x => x.Bytes).ToString("N0") + " байт.";
+                    break;
+                }
+                case ModemOperation.VerifySystemBackup:
+                {
+                    var manifest = await SystemBackupManager.VerifyStoredAsync(_storage, Param(p, "id"), cancellationToken);
+                    result = "Образ системы проверен: " + manifest.Files.Length + " областей eMMC, " +
+                        manifest.Files.Sum(x => x.Bytes).ToString("N0") + " байт; " + manifest.Capture + ".";
+                    break;
+                }
+                case ModemOperation.ExportDiagnostics:
+                    result = await ExportLocalDiagnosticsAsync(cancellationToken); break;
                 case ModemOperation.DiscoverConnections: result = await DiscoverAsync(p,cancellationToken); break;
                 case ModemOperation.Connect: result = await ConnectAsync(p,cancellationToken); break;
                 case ModemOperation.VerifyBackupKey: result = await VerifyBackupKeyAsync(p,cancellationToken); break;

@@ -192,20 +192,25 @@ static class PageInstallerTests
    var policyService=new ZteImeiStudio.Windows.WindowsModemService(serviceStorage,Path.Combine(root,"Resources")){SshFactory=()=>b28};
    var connected=await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.Connect,new Dictionary<string,string>{{"host","192.0.2.1"}}));
    check(connected.Success,"unlisted B28-like firmware can connect through verified SSH before operation-specific checks");
-   var defaultInstalled=await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.InstallAgent));
-   check(defaultInstalled.Success&&b28.Hash==AgentPackage.Sha256,"bundled agent installation uses measured B28 platform without firmware override");
-   check(b28.Events.SequenceEqual(new[]{"dashboard_preflight","agent_install","dashboard_install"}),"default bundled path installs agent and dashboard exactly once");
+   // InstallAgent now performs a core replacement. Ordinary SSH connectivity is
+   // insufficient, and the obsolete override must not change its prerequisites.
+   b28.AccessReadError=true;
+   foreach (var legacy in new[] {"false","true"})
+   {
+    var request=new ZteImeiStudio.Windows.OperationRequest(ZteImeiStudio.Windows.ModemOperation.InstallAgent,
+        new Dictionary<string,string>{{"skip_firmware_check",legacy}});
+    var installed=await policyService.RunAsync(request);
+    check(!installed.Success && b28.Events.Count==0 && b28.Commands.Last()==AccessIdentity.Command,
+        "core replacement checks the selected device before staging with legacy setting "+legacy);
+   }
+   b28.AccessReadError=false;
+   var component=Service(b28);
+   check((await component.InstallAgentAsync()).IsCurrent,"agent installer accepts measured Linux ARM64 on an unlisted image");
+   check(b28.Events.SequenceEqual(new[]{"dashboard_preflight","agent_install","dashboard_install"}),
+       "first accepted agent installation runs each step once");
    b28.Events.Clear();
-   var skipInstall=await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.InstallAgent,new Dictionary<string,string>{{"skip_firmware_check","true"}}));
-   check(skipInstall.Success&&b28.Hash==AgentPackage.Sha256,"explicit skip reaches actual agent installation on B28-like firmware and different router");
-   check(b28.Events.SequenceEqual(new[]{"dashboard_preflight","dashboard_install"})&&!b28.Events.Contains("vpn_components"),"explicit skip does not replay an already-current agent or enable unrelated VPN");
-   check((await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.RefreshAgent))).Success,"explicit policy persists across sequential SSH actions without reconnect");
-   var resetPolicy=await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.InstallAgent,new Dictionary<string,string>{{"skip_firmware_check","false"}}));
-   check(resetPolicy.Success,"measured agent operation remains available with the shared override off");
-   check((await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.Connect,new Dictionary<string,string>{{"host","192.0.2.1"},{"skip_firmware_check","true"}}))).Success,"new SSH session accepts explicitly selected version policy");
-   var reused=await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.PrepareSsh));
-   check(reused.Success,"preparation reuses verified unlisted SSH without requiring credentials or changing policy");
-   check((await policyService.RunAsync(new(ZteImeiStudio.Windows.ModemOperation.InstallAgent))).Success,"Connect and Prepare preserve override in all newly created feature managers");
+   check((await component.InstallAgentAsync()).IsCurrent && b28.Events.SequenceEqual(new[]{"dashboard_preflight","dashboard_install"}),
+       "component retry preserves the current agent binary and unrelated VPN settings");
    foreach(var platform in new[]{"1000\nLinux\naarch64","0\nOtherOS\naarch64","0\nLinux\narmv7l","0\nLinux\naarch64\nextra"})
    {
     var unsupported=new FakeShell{FirmwareIdentity=new string('b',64),FreshVpn=true,PlatformReply=platform};

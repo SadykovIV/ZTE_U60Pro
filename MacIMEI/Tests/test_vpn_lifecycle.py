@@ -3,6 +3,8 @@
 No real process, modem, network interface or VPN credential is accessed.
 """
 import os
+import json
+import shutil
 from pathlib import Path
 import shlex
 import subprocess
@@ -111,6 +113,29 @@ sync() { :; }
                 self.ok('enable', BACKEND=backend)
                 self.assertEqual(self.events().count('push')-before, int(backend == 'ikev2'))
                 self.ok('disable', BACKEND=backend)
+
+    def test_subscription_deletion_across_sessions(self):
+        # Compile a fixture which calls the production catalog and commit/recovery
+        # functions with this temporary root. Each step runs in a fresh process.
+        repo = VPN.parents[2]
+        build = self.root/'fixture-build'
+        (build/'src').mkdir(parents=True)
+        manifest = (repo/'ModemAgent/vpnctl/Cargo.toml').read_text()
+        runner = repo/'ModemAgent/process-runner'
+        (build/'Cargo.toml').write_text(manifest.replace('"../process-runner"', json.dumps(str(runner))))
+        shutil.copyfile(repo/'ModemAgent/Cargo.lock', build/'Cargo.lock')
+        source = repo/'ModemAgent/vpnctl/src/main.rs'
+        fixture = Path(__file__).with_name('vpn_subscription_session.rs')
+        (build/'src/main.rs').write_text(f'include!({json.dumps(str(source))});\ninclude!({json.dumps(str(fixture))});\n')
+        self.ok('enable')
+        for step in ['stage', 'recover', 'reconnect']:
+            subprocess.run(['cargo', 'test', '--offline', '--quiet', '--manifest-path', str(build/'Cargo.toml'),
+                            'subscription_fixture_step', '--', '--exact'],
+                           env=dict(self.env, SESSION_STEP=step), check=True, timeout=180)
+        for name in ['running', 'xfrm', 'ikev2/attempt-issued', 'active', 'config.json']:
+            self.assertFalse((self.root/name).exists(), name)
+        self.assertEqual((self.root/'selection').read_text(), '1')
+        self.assertNotEqual(self.call('runtime-wanted').returncode, 0)
 
     def test_disable_stops_before_failed_reload_and_is_repeatable(self):
         self.ok('enable')

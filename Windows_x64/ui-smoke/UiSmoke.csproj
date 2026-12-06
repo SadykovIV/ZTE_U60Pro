@@ -4,14 +4,15 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <UsedAvaloniaProducts></UsedAvaloniaProducts>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="../Resources/Branding/*"><Link>Resources/Branding/%(Filename)%(Extension)</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <Content Include="../Resources/Catalog/verified-apps.json;../Resources/Catalog/verified-apps.sig"><Link>Resources/Catalog/%(Filename)%(Extension)</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
     <Reference Include="ZTE U60Pro Manager">
-      <HintPath>../src/bin/Debug/net10.0/osx-arm64/ZTE U60Pro Manager.dll</HintPath>
+      <HintPath>../src/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/ZTE U60Pro Manager.dll</HintPath>
     </Reference>
     <PackageReference Include="Avalonia.Headless" Version="11.3.12" />
     <PackageReference Include="Avalonia.Skia" Version="11.3.12" />

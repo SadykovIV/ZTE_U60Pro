@@ -51,9 +51,10 @@ static class ComponentReadTests
             Need(screen.State=="absent"&&localization.Uploads==0,"factory reset localization absence is readable without firmware equality");
             Need(!localization.Commands.Any(c=>c.Contains("sha256sum /firmware")||c.Contains("/usr/bin/diag-router")),"localization status does not hash unrelated modem/NV binaries");
             foreach(var name in new[]{"imei-pending.json","pending.json","setup-pending.json"}) File.WriteAllText(Path.Combine(root,name),"synthetic pending");
-            var independent=new ReadShell{ScreenOwned=true,ScreenError=true};
+            using var revision=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(resources,"ScreenLocalization/provenance.json")));
+            var independent=new ReadShell{ScreenOwned=true,Revision=revision.RootElement.GetProperty("revision").GetString()!};
             var enabled=await new DeviceFeatureService(independent,resources,root).InstallLocalizationAsync();
-            Need(enabled.State=="enabled"&&independent.Enables==1&&independent.Uploads==0,"owned localization repair is independent of unrelated NV and setup journal flags");
+            Need(enabled.State=="enabled"&&independent.Enables==1&&independent.Uploads==0,"enabling current owned localization is independent of unrelated NV and setup journal flags");
             Need(independent.Commands.Any(c=>c.Contains("/manager.sh")&&c.Contains("'enable'")&&c.Contains("sha256sum")),"localization still verifies its pinned manager before enabling");
             File.WriteAllText(Path.Combine(root,"component-cleanup-pending.json"),"synthetic pending");
             var competing=new ReadShell{ScreenOwned=true};
@@ -69,7 +70,7 @@ static class ComponentReadTests
 
     sealed class ReadShell:IRemoteShell
     {
-        internal List<string> Commands=[];internal List<byte[]> Inputs=[];internal int Uploads,Proofs,Enables;internal bool ChangeBoot,ScreenError,ScreenOwned;internal string? AgentError;internal string AgentOutput="AGENT_SHA absent\n";
+        internal List<string> Commands=[];internal List<byte[]> Inputs=[];internal int Uploads,Proofs,Enables;internal bool ChangeBoot,ScreenError,ScreenOwned;internal string Revision="20260924";internal string? AgentError;internal string AgentOutput="AGENT_SHA absent\n";
         const string Cid="0123456789abcdef0123456789abcdef",Boot="11111111-1111-1111-1111-111111111111";
         static RemoteResult Reply(string s)=>new(0,Encoding.UTF8.GetBytes(s),[]);
         public Task<RemoteResult> RunAsync(string command,byte[]? stdin=null,TimeSpan? timeout=null,CancellationToken ct=default)
@@ -86,8 +87,8 @@ static class ComponentReadTests
             if(ScreenOwned&&command.Contains("/manager.sh | cut")&&!command.Contains("; sh "))return Task.FromResult(Reply((string)typeof(DeviceFeatureService).GetField("ScreenManagerHash",BindingFlags.NonPublic|BindingFlags.Static)!.GetRawConstantValue()!));
             if(ScreenOwned&&command.Contains("; sh /data/zte-imei-screen-ru/manager.sh"))
             {
-                if(command.Contains("'enable'")){Enables++;return Task.FromResult(Reply("SCREEN_RU_STATUS state=enabled language=cn mounted=3 boot=1 pid=3 revision=20261013"));}
-                return Task.FromResult(Reply("SCREEN_RU_STATUS state="+(ScreenError?"error":"disabled")+" language=en mounted=0 boot=0 pid=3 revision=20261013"));
+                if(command.Contains("'enable'")){Enables++;return Task.FromResult(Reply("SCREEN_RU_STATUS state=enabled language=cn mounted=3 boot=1 pid=3 revision="+Revision));}
+                return Task.FromResult(Reply("SCREEN_RU_STATUS state="+(ScreenError?"error":"disabled")+" language=en mounted=0 boot=0 pid=3 revision="+Revision));
             }
             if(command.Contains("SCREEN_RU_STATUS"))return Task.FromResult(Reply("SCREEN_RU_STATUS state="+(ScreenError?"error":"absent")+" language=en mounted=0 boot=0 pid=3 revision=20260924\n"));
             if(command.Contains("reason=STATUS_UNVERIFIED"))return Task.FromResult(Reply(ScreenOwned?"BOOT_HOOK_MISSING\n":"STOCK_INIT_MISSING\n"));

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 15,
+  "revision": 16,
   "profiles": [
     {
       "id": "b31",
@@ -91,6 +91,12 @@
           }
         }
       ]
+    },
+    {
+      "id": "b29",
+      "firmwareSHA256": "33c09756e2b27511d0d36ffef6aeeb72732de756935e067d4571dfb8de8c3636",
+      "routerSHA256": "55c54f74aaa427940254a2f16c36771e675a80a002363e4f10b0dfcb604d9c6f",
+      "architecture": "aarch64"
     }
   ],
   "probes": [
@@ -2538,7 +2544,8 @@
         "b31",
         "b28",
         "b04",
-        "b27"
+        "b27",
+        "b29"
       ],
       "requirements": [
         {
@@ -2623,7 +2630,8 @@
           },
           "profiles": [
             "b31",
-            "b04"
+            "b04",
+            "b29"
           ]
         },
         {
@@ -2685,6 +2693,18 @@
           "profiles": [
             "b27"
           ]
+        },
+        {
+          "probe": "firmware-hashes",
+          "fact": "mdm_sha256",
+          "equals": "090c879c45172879490c06a533d441793ac50fb102045d63da14f6e07dcbddc6",
+          "label": {
+            "ru": "Штатный MDM FLY B29",
+            "en": "Stock FLY B29 MDM"
+          },
+          "profiles": [
+            "b29"
+          ]
         }
       ],
       "limitations": {
@@ -2702,7 +2722,8 @@
         "b31",
         "b28",
         "b04",
-        "b27"
+        "b27",
+        "b29"
       ],
       "requirements": [
         {
@@ -2884,6 +2905,53 @@
             "ru": "Команда flock",
             "en": "Command flock"
           }
+        },
+        {
+          "probe": "ipa-runtime",
+          "fact": "switch_sha256",
+          "equals": "8947eee9c554453dc8eeb77df933cd12899f447c8c03df3505c57c7b526d22b9",
+          "label": {
+            "ru": "Проверенный IPA switch",
+            "en": "Pinned IPA switch"
+          }
+        },
+        {
+          "probe": "ipa-runtime",
+          "fact": "ipacm_sha256",
+          "equals": "95385816da7b2edb9a977cee328c091753463fcd4a70a67fa1676e8b335c11c0",
+          "label": {
+            "ru": "Проверенный ipacm",
+            "en": "Pinned ipacm"
+          },
+          "profiles": [
+            "b31",
+            "b04",
+            "b29"
+          ]
+        },
+        {
+          "probe": "ipa-runtime",
+          "fact": "ipacm_sha256",
+          "equals": "a8a90ee631a3e8de3266d1d4231e455c34fd0b0d1ad570e7c4d0dcd09eea1c54",
+          "label": {
+            "ru": "Проверенный ipacm",
+            "en": "Pinned ipacm"
+          },
+          "profiles": [
+            "b28"
+          ]
+        },
+        {
+          "probe": "ipa-runtime",
+          "fact": "ipacm_sha256",
+          "equals": "a843789933a0b5747927583021c1480957ea942626cab17cb13ad415d1dfd3ae",
+          "label": {
+            "ru": "Штатный IPA daemon FLY B27",
+            "en": "Stock FLY B27 IPA daemon"
+          },
+          "profiles": [
+            "b27"
+          ]
         }
       ],
       "limitations": {

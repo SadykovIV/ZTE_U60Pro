@@ -1662,10 +1662,9 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private static bool UsesSavedSsh(ModemOperation operation) => operation is not (
+    private static bool UsesSavedSsh(ModemOperation operation) => !WindowsModemService.CanRunWithoutConnection(operation) && operation is not (
         ModemOperation.DiscoverConnections or ModemOperation.Connect or ModemOperation.PrepareSsh or
         ModemOperation.EnableDiagnosticAdb or ModemOperation.VerifyBackupKey or ModemOperation.CancelComponentCleanup or
-        ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics or
         ModemOperation.CollectFirmwareAdaptation);
 
     internal static string PublicVersion(string? informational, Version? fallback)
