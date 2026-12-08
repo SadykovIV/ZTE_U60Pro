@@ -114,7 +114,8 @@ int main(void){
  CHECK(widget(notice)->x+widget(notice)->width<widget(wifi_switch)->x);
  CHECK(widget(status_hint)->flags&HIDDEN);
  CHECK(widget(confirm)->y+VPN_SECTION_HEADING_HEIGHT<=422&&widget(confirm)->y+widget(confirm)->height<=422);
- CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT);
+ CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y_PLAIN&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT_PLAIN);
+ CHECK(!(widget(profile_heading_plain)->flags&HIDDEN)&&(widget(profile_heading)->flags&HIDDEN));
  CHECK(widget(preset_heading)->flags&HIDDEN&&!preset_cards[0]);
  strcpy(fixture.presets[0].id,"01234567-89ab-cdef-0123-456789abcdef");strcpy(fixture.presets[0].name,"Preset");strcpy(fixture.presets[0].selected_name,"Profile");fixture.presets[0].candidate_count=2;fixture.preset_count=1;fixture.presets_visible=1;poll_render();
  CHECK(!(widget(preset_heading)->flags&HIDDEN)&&widget(preset_heading)->y==0);
@@ -131,10 +132,10 @@ int main(void){
  unsigned preset_before=actions;click(VPN_PRESET_EVENT_BASE);CHECK(!strcmp(preset_action_id,fixture.presets[0].id)&&actions==preset_before);
  fixture.presets_visible=0;poll_render();
  CHECK((widget(preset_heading)->flags&HIDDEN)&&(widget(preset_cards[0])->flags&HIDDEN));
- CHECK(widget(profile_heading)->y==0&&widget(profile_cards[0])->y==VPN_SECTION_HEADING_HEIGHT);
- CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT);
+ CHECK((widget(profile_heading)->flags&HIDDEN)&&!(widget(profile_heading_plain)->flags&HIDDEN)&&widget(profile_heading_plain)->y==52&&widget(profile_cards[0])->y==0);
+ CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y_PLAIN&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT_PLAIN);
  fixture.preset_count=0;fixture.presets_visible=1;poll_render();
- CHECK((widget(preset_heading)->flags&HIDDEN)&&widget(profile_heading)->y==0&&widget(profile_cards[0])->y==VPN_SECTION_HEADING_HEIGHT);
+ CHECK((widget(preset_heading)->flags&HIDDEN)&&(widget(profile_heading)->flags&HIDDEN)&&widget(profile_heading_plain)->y==52&&widget(profile_cards[0])->y==0);
  for(int i=0;i<widget_count;i++)CHECK(widgets[i].event!=32); /* No subscription refresh touch target. */
  unsigned before=actions;
  for(int base=0;base<MAX_PROFILES;base+=VPN_LIST_ROWS){
@@ -168,10 +169,10 @@ int main(void){
  calls=widget(profile_scroll)->scroll_calls;widget(profile_scroll)->scroll_y=123;
  fixture.error=1;strcpy(fixture.error_code,"VPN_SUBSCRIPTION_FILE_REFERENCE");poll_render();
  CHECK(!strcmp(widget(notice)->caption,"VPN error")&&!strcmp(widget(status_hint)->caption,"More details in the agent"));
- CHECK(!(widget(status_hint)->flags&HIDDEN)&&widget(profile_scroll)->y==VPN_VIEWPORT_Y+VPN_STATUS_HINT_HEIGHT);
- CHECK(widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT-VPN_STATUS_HINT_HEIGHT&&widget(profile_scroll)->y+widget(profile_scroll)->height==422);
+ CHECK(!(widget(status_hint)->flags&HIDDEN)&&widget(profile_scroll)->y==VPN_VIEWPORT_Y_PLAIN+VPN_STATUS_HINT_HEIGHT);
+ CHECK(widget(profile_heading_plain)->y==52+VPN_STATUS_HINT_HEIGHT&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT_PLAIN-VPN_STATUS_HINT_HEIGHT&&widget(profile_scroll)->y+widget(profile_scroll)->height==422);
  CHECK(widget(profile_scroll)->scroll_calls==calls&&widget(profile_scroll)->scroll_y==123);
- fixture.error=0;poll_render();CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT);
+ fixture.error=0;poll_render();CHECK(widget(profile_scroll)->y==VPN_VIEWPORT_Y_PLAIN&&widget(profile_scroll)->height==VPN_VIEWPORT_HEIGHT_PLAIN);
  CHECK(widget(profile_scroll)->scroll_calls==calls&&widget(profile_scroll)->scroll_y==123);
  fixture.enabled=0;poll_render();click(VPN_PROFILE_EVENT_BASE);CHECK(selected_id[0]);
  /* Removed selection cannot be confirmed; duplicate fallback display names

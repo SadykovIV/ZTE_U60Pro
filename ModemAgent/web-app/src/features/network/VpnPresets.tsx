@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { translate as t, useI18n } from '../../i18n'
 import { Button, Field, Input, Segmented } from '../../ui/controls'
 import { Card } from '../../ui/primitives'
 import { confirm } from '../../ui/feedback'
-import { PRESET_CANDIDATE_LIMIT, countryCode, countryOptions, flagOf, presetCandidates, presetModeLabel, protocolLabel, stripFlag, type Preset, type PresetMode, type Status } from './vpnModel'
+import { vpnErrors } from '../../locales/ru-vpn'
+import { countryCode, countryOptions, flagOf, presetModeLabel, presetProfiles, protocolLabel, stripFlag, type Preset, type PresetMode, type PresetPreview, type Status } from './vpnModel'
 
 type Draft = {
   id?: string
@@ -51,24 +52,56 @@ function termLabel(term: string): string {
   return flagOf(term) === term ? countryCode(term) : term
 }
 
-export function VpnPresets({ status, busy, change }: {
+export function VpnPresets({ status, busy, change, previewPreset }: {
   status: Status
   busy: boolean
   change: (body: Record<string, unknown>) => Promise<boolean>
+  previewPreset: (include: string[], exclude: string[], mode: PresetMode, order: string[]) => Promise<PresetPreview>
 }) {
   const { locale } = useI18n()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [pinging, setPinging] = useState<string | null>(null)
+  const [preview, setPreview] = useState<PresetPreview | null>(null)
+  const [previewError, setPreviewError] = useState('')
+  const draftRef = useRef(draft)
+  const previewRequest = useRef(previewPreset)
+  draftRef.current = draft
+  previewRequest.current = previewPreset
   const presets = status.presets ?? []
   const ping = status.preset_ping ?? null
   const include = draft ? splitTerms(draft.include) : []
   const exclude = draft ? splitTerms(draft.exclude) : []
-  const matches = draft ? presetCandidates(status.profiles, { include, exclude, order: [] }) : null
-  const matchedIds = matches?.ids ?? []
+  const matchedIds = preview?.ids ?? []
+  const matches = preview ? { profiles: presetProfiles(status.profiles, preview.ids), ...preview } : null
   const manualSelection = draft?.mode === 'manual' ? draft.order.filter(id => matchedIds.includes(id)) : []
   const manualMissing = draft?.mode === 'manual' && manualSelection.length === 0
   const countries = countryOptions(status.profiles, locale)
   const intervalMinutes = draft ? Number(draft.interval) : 0
+  const draftKey = draft ? `${draft.id ?? 'new'}\u0000${draft.mode}\u0000${draft.order.join(',')}\u0000${draft.include}\u0000${draft.exclude}` : ''
+
+  useEffect(() => {
+    const current = draftRef.current
+    if (!current) {
+      setPreview(null)
+      setPreviewError('')
+      return
+    }
+    const include = splitTerms(current.include)
+    const exclude = splitTerms(current.exclude)
+    const order = current.mode === 'manual' ? current.order : []
+    let live = true
+    const timer = setTimeout(() => {
+      void previewRequest.current(include, exclude, current.mode, order).then(result => {
+        if (live) { setPreview(result); setPreviewError('') }
+      }).catch((error: unknown) => {
+        if (live) {
+          setPreview(null)
+          setPreviewError(error instanceof Error ? error.message : 'Could not preview this preset.')
+        }
+      })
+    }, 180)
+    return () => { live = false; clearTimeout(timer) }
+  }, [draftKey])
 
   function edit(preset?: Preset) {
     if (preset && draft?.id === preset.id) {
@@ -80,10 +113,14 @@ export function VpnPresets({ status, busy, change }: {
       return
     }
     setDraft(draftFrom(preset))
+    setPreviewError('')
+    setPreview(preset?.match_ids
+      ? { ids: preset.match_ids, total: preset.match_count ?? preset.match_ids.length, limit: preset.candidate_limit ?? 0 }
+      : null)
   }
 
   async function save(apply = false) {
-    if (!draft || !matches || matches.total === 0 || manualMissing) return
+    if (!draft || !preview || preview.total === 0 || manualMissing) return
     const seconds = Math.round(Number(draft.interval) * 60)
     if (!draft.name.trim() || !Number.isFinite(seconds) || seconds < 60 || seconds > 3600) return
     if (apply && draft.id) {
@@ -185,10 +222,13 @@ export function VpnPresets({ status, busy, change }: {
   }
 
   function renderEditor() {
-    if (!draft || !matches) return null
+    if (!draft) return null
     const listPing = ping?.preset_id === draft.id ? ping : null
     const isActive = draft.id ? status.presets?.some(preset => preset.id === draft.id && preset.active) === true : false
-    const saveDisabled = busy || !draft.name.trim() || !(intervalMinutes >= 1 && intervalMinutes <= 60) || matches.total === 0 || manualMissing
+    const total = preview?.total ?? 0
+    const limit = preview?.limit ?? 0
+    const profiles = matches?.profiles ?? []
+    const saveDisabled = busy || !preview || !draft.name.trim() || !(intervalMinutes >= 1 && intervalMinutes <= 60) || total === 0 || manualMissing
     return <section className="w-full min-w-0 space-y-3 rounded-xl bg-surface2/60 p-4" aria-label={t('Edit preset')}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">{draft.id ? t('Edit preset') : t('New preset')}</h3>
@@ -216,15 +256,17 @@ export function VpnPresets({ status, busy, change }: {
         <div className="flex items-center gap-2 self-start">
           {draft.id && listPing && <span className="text-xs text-ink3">{t('Checked')}: {new Date(listPing.at * 1000).toLocaleTimeString()}</span>}
           {draft.id
-            ? <Button loading={pinging === draft.id} disabled={busy || !matches.total} onClick={() => void pingPreset(draft.id!)}>{t('Check latency')}</Button>
+            ? <Button loading={pinging === draft.id} disabled={busy || total === 0} onClick={() => void pingPreset(draft.id!)}>{t('Check latency')}</Button>
             : <span className="text-xs text-ink3">{t('Save the preset before checking latencies.')}</span>}
         </div>
       </div>
-        {matches.total === 0 && <p className="text-xs text-danger">{t('This preset matches no profiles.')}</p>}
-        {manualMissing && matches.total > 0 && <p className="text-xs text-danger">{t('Select at least one profile.')}</p>}
+        {!preview && !previewError && <p className="text-xs text-ink3">{t('Checking filters…')}</p>}
+        {previewError && <p className="text-xs text-danger">{t(previewError)}</p>}
+        {preview && total === 0 && <p className="text-xs text-danger">{t('This preset matches no profiles.')}</p>}
+        {manualMissing && total > 0 && <p className="text-xs text-danger">{t('Select at least one profile.')}</p>}
       <p className="text-xs text-ink3">{draft.mode === 'manual' ? t('Click profiles to choose fallback order.') : t('All matching profiles are used.')}</p>
       <div className="flex flex-wrap gap-2">
-        {matches.profiles.map(profile => {
+        {profiles.map(profile => {
           const flag = flagOf(profile.name)
           const code = flag ? countryCode(flag) : ''
           const name = stripFlag(profile.name)
@@ -251,7 +293,7 @@ export function VpnPresets({ status, busy, change }: {
             </div>
           </div>
         })}
-        {!matches.profiles.length && <p className="text-xs text-ink2">{t('This preset matches no profiles.')}</p>}
+        {preview && !profiles.length && <p className="text-xs text-ink2">{t('This preset matches no profiles.')}</p>}
       </div>
       <div className="mt-5 border-t border-line/10 pt-4">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-ink3">{t('Filters')}</p>
@@ -306,7 +348,7 @@ export function VpnPresets({ status, busy, change }: {
           />
         </Field>
       </div>
-      {draft.mode !== 'manual' && matches.total > PRESET_CANDIDATE_LIMIT && <p className="text-xs text-danger">{t('This preset matches more than 64 profiles. Narrow the filter.')}</p>}
+      {preview && draft.mode !== 'manual' && limit > 0 && total > limit && <p className="text-xs text-danger">{t('This preset matches more than 64 profiles. Narrow the filter.')}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
@@ -327,6 +369,11 @@ export function VpnPresets({ status, busy, change }: {
     </section>
   }
 
+  if (status.preset_error) return <Card title={t('VPN presets')}>
+    <p className="text-[13px] text-danger">{t(vpnErrors[status.preset_error] ?? 'Presets are unavailable. The modem could not read the preset file.')}</p>
+    <p className="mt-1 text-xs text-ink3">{t('Profiles and the active VPN connection are unaffected.')}</p>
+  </Card>
+
   return <Card title={t('VPN presets')}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -337,8 +384,9 @@ export function VpnPresets({ status, busy, change }: {
     </div>
     {draft && !draft.id && <div className="mt-3">{renderEditor()}</div>}
     {presets.map(preset => {
-      const matched = presetCandidates(status.profiles, { include: preset.include, exclude: preset.exclude, order: [] })
-      const selectedCount = preset.mode === 'manual' ? preset.order.filter(id => matched.ids.includes(id)).length : 0
+      const matchCount = preset.match_count ?? preset.candidate_count ?? 0
+      const limit = preset.candidate_limit ?? 0
+      const selectedCount = preset.mode === 'manual' ? preset.candidate_count ?? 0 : 0
       return <div key={preset.id} className="mt-3 rounded-lg border border-line/10 p-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
@@ -347,7 +395,7 @@ export function VpnPresets({ status, busy, change }: {
               {preset.active && <span className="ml-2 text-xs text-accent">{t('Active preset')}</span>}
             </p>
             <p className="text-xs text-ink2">
-              {t('Operating mode')}: {t(presetModeLabel(preset.mode))} · {t('Matches')}: {matched.total}
+              {t('Operating mode')}: {t(presetModeLabel(preset.mode))} · {t('Matches')}: {matchCount}
               {preset.mode === 'manual' && <> · {t('Selected')}: {selectedCount}</>}
             </p>
             <p className="break-words text-xs text-ink2">
@@ -361,7 +409,7 @@ export function VpnPresets({ status, busy, change }: {
             {preset.active && preset.applied === false && <p className="mt-1 text-xs text-ink2">
               {status.enabled ? t('Changes are saved. Apply them to reconnect.') : t('Changes are saved. They apply when the VPN is turned on.')}
             </p>}
-            {preset.mode !== 'manual' && matched.total > PRESET_CANDIDATE_LIMIT &&
+            {preset.mode !== 'manual' && limit > 0 && matchCount > limit &&
               <p className="mt-1 text-xs text-danger">{t('This preset matches more than 64 profiles. Narrow the filter.')}</p>}
             {(preset.candidate_count ?? 0) === 0 &&
               <p className="mt-1 text-xs text-danger">{preset.mode === 'manual' ? t('Select at least one profile.') : t('This preset matches no profiles.')}</p>}

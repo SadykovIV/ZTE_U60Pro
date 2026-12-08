@@ -8,7 +8,7 @@ import { VpnProfileDetails, type ProfileDetails } from './VpnProfileDetails'
 import { Ikev2ProfileForm } from './Ikev2ProfileForm'
 import { VpnPresets } from './VpnPresets'
 import { vpnErrors } from '../../locales/ru-vpn'
-import { IKEV2_DNS_HINT, IKEV2_ROUTING, activationConfirmed, deletionConfirmed, matchesPreset, profileImport, protocolLabel, updateSubscriptionsSequentially, warningText, type ImportSummary, type Status, type Subscription, type SubscriptionUpdate } from './vpnModel'
+import { IKEV2_DNS_HINT, IKEV2_ROUTING, activationConfirmed, deletionConfirmed, profileImport, protocolLabel, updateSubscriptionsSequentially, warningText, type ImportSummary, type PresetMode, type PresetPreview, type Status, type Subscription, type SubscriptionUpdate } from './vpnModel'
 
 export default function VpnTab() {
   useI18n()
@@ -149,14 +149,23 @@ export default function VpnTab() {
     finally { changing.current = false; setBusy(false) }
   }
   const activePreset = status?.presets?.find(preset => preset.active)
+  const activePresetIds = activePreset?.match_ids
   const search = profileSearch.trim().toLowerCase()
   const visibleProfiles = (status?.profiles ?? []).filter(profile => {
     if (search && !profile.name.toLowerCase().includes(search) && !(profile.protocol ?? 'vless').toLowerCase().includes(search)) return false
-    if (presetOnly && activePreset && !matchesPreset(profile, activePreset.include, activePreset.exclude)) return false
+    if (presetOnly && activePresetIds && !activePresetIds.includes(profile.id)) return false
     return true
   })
   const visibleIds = new Set(visibleProfiles.map(profile => profile.id))
   const allVisibleMarked = visibleProfiles.length > 0 && visibleProfiles.every(profile => marked.has(profile.id))
+  async function previewPreset(include: string[], exclude: string[], mode: PresetMode, order: string[]): Promise<PresetPreview> {
+    try {
+      return await req('POST', '/api/vpn/request', { action: 'preset_preview', include, exclude, mode, order }) as unknown as PresetPreview
+    } catch (e) {
+      if (e instanceof ApiError && e.code) throw new Error(vpnErrors[e.code] ?? 'Could not preview this preset.')
+      throw e
+    }
+  }
 
   return <div className="space-y-4">
     <Card title={t('VPN settings')}>
@@ -186,7 +195,7 @@ export default function VpnTab() {
           </div>
         </div>
       </Card>
-      <VpnPresets status={status} busy={busy} change={change} />
+      <VpnPresets status={status} busy={busy} change={change} previewPreset={previewPreset} />
       <Card title={t('Profiles on the modem')}>
         {!status.profiles.length && <p className="text-[13px] text-ink2">{t('Import your first VPN profile to begin.')}</p>}
         {!status.profile_deletion_supported && <p className="text-xs text-ink2">{t('Update VPN components in the desktop app to delete groups of profiles or subscriptions.')}</p>}
@@ -197,7 +206,7 @@ export default function VpnTab() {
             </Field>
           </div>
           <label className="flex items-center gap-2 pb-2 text-xs text-ink2">
-            <input type="checkbox" checked={presetOnly} disabled={busy || !activePreset} onChange={event => setPresetOnly(event.target.checked)} />
+            <input type="checkbox" checked={presetOnly} disabled={busy || !activePresetIds} onChange={event => setPresetOnly(event.target.checked)} />
             {t('Only active preset')}
           </label>
           <p className="pb-2 text-xs text-ink2">{t('Shown: {shown} of {total}', { shown: visibleProfiles.length, total: status.profiles.length })}</p>

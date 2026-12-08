@@ -320,6 +320,7 @@ static const struct error_text errors[] = {
     {"VPN_PRESET_LIMIT", "Можно хранить до 32 пресетов.", "You can store up to 32 presets."},
     {"VPN_PRESET_TEST_URL", "Нужен HTTPS-адрес проверки.", "Enter an HTTPS test URL."},
     {"VPN_PRESET_INTERVAL", "Интервал проверки — от 1 до 60 минут.", "Use a check interval from 1 to 60 minutes."},
+    {"VPN_PRESET_UNAVAILABLE", "Файл пресетов повреждён. Восстановите или удалите его на модеме.", "The preset file is damaged. Repair or remove it on the modem."},
     {"VPN_IKEV2_PRESET_UNSUPPORTED", "Профили IKEv2 нельзя включить в пресет.", "IKEv2 profiles cannot be used in a preset."},
     {"VPN_PROBE_FAILED", "Не удалось проверить профиль.", "The profile could not be checked."},
     {"VPN_DELETE_CONFIRMATION_REQUIRED", "Обновите компоненты VPN в программе.", "Update the VPN components in the desktop app."},

@@ -316,6 +316,13 @@ test('IKEv2 errors and routing explanation have English messages and Russian tra
   }
   for (const label of ['Edit IKEv2 profile', 'IKEv2 username', 'IKEv2 password', 'Server certificate identity', 'CA certificate (PEM)', 'VPN DNS server', 'IKEv2 tunnel', 'Connected', 'Disconnected']) assert.ok(exports.ruVpn[label], label)
 })
+test('preset storage errors have English messages and Russian translations', () => {
+  const exports = {}
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(`${__dirname}/../src/locales/ru-vpn.ts`, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports })
+  const message = exports.vpnErrors.VPN_PRESET_UNAVAILABLE
+  assert.ok(/^[A-Z]/.test(message), message)
+  assert.ok(/[А-Яа-я]/.test(exports.ruVpn[message]), message)
+})
 test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses the same profile ID', async () => {
   const exports = {}, states = [], refs = [], requests = []
   const initial = { schema_version: 1, installed: true, enabled: true, core_running: true, ikev2_connected: false, ikev2_state: 'waiting', active_profile: 'stable-id', profiles: [{ id: 'stable-id', name: 'Work VPN', protocol: 'ikev2', transport: 'udp', warnings: [], active: true }] }
@@ -387,39 +394,15 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
   assert.ok(!html.includes('Waiting for connection or push approval'))
 })
 
-test('preset matching mirrors the controller and excludes IKEv2', () => {
-  const { matchesPreset, presetCandidates, presetOrder, presetModeLabel } = loadModel()
+test('preset profiles follow device candidate ids', () => {
+  const { presetProfiles, presetModeLabel } = loadModel()
   const profiles = [
     { id: 'a', name: 'CN-HK', protocol: 'vless' },
     { id: 'b', name: 'CN backup', protocol: 'hysteria2' },
-    { id: 'c', name: 'IKE', protocol: 'ikev2' },
-    { id: 'd', name: 'US', protocol: 'vless' },
   ]
-  assert.equal(matchesPreset(profiles[0], ['cn'], ['backup']), true)
-  assert.equal(matchesPreset(profiles[1], ['cn'], ['backup']), false)
-  assert.equal(matchesPreset(profiles[2], [], []), false)
-  assert.equal(matchesPreset(profiles[3], ['CN', 'us'], []), true)
-  assert.equal(matchesPreset(profiles[3], [], ['us']), false)
-  const result = presetCandidates(profiles, { include: ['cn'], exclude: ['backup'], order: [] })
-  assert.equal(result.total, 1)
-  assert.deepEqual([...result.ids], ['a'])
-  assert.equal(result.tooMany, false)
-  const ordered = presetCandidates([
-    { id: 'b', name: 'Alpha', protocol: 'vless' },
-    { id: 'a', name: 'Beta', protocol: 'vless' },
-  ], { include: [], exclude: [], order: ['b'] })
-  assert.deepEqual([...ordered.ids], ['b', 'a'])
-  assert.deepEqual([...presetOrder(['b'], ordered.profiles)], ['b', 'a'])
+  assert.deepEqual(presetProfiles(profiles, ['b', 'a']).map(profile => profile.id), ['b', 'a'])
+  assert.deepEqual(presetProfiles(profiles, ['missing']), [])
   assert.equal(presetModeLabel('fastest'), 'Fastest')
-})
-
-test('preset candidates cap at 64 but report the full match count', () => {
-  const { presetCandidates } = loadModel()
-  const profiles = Array.from({ length: 70 }, (_, index) => ({ id: String(index), name: `Node ${String(index).padStart(2, '0')}`, protocol: 'vless' }))
-  const result = presetCandidates(profiles, { include: [], exclude: [], order: [] })
-  assert.equal(result.ids.length, 64)
-  assert.equal(result.total, 70)
-  assert.equal(result.tooMany, true)
 })
 
 test('flag detection maps countries for the filter chips', () => {

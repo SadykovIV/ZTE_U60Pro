@@ -114,10 +114,13 @@ export type Preset = {
   applied?: boolean
   candidate_count?: number
   candidate_limit?: number
+  match_ids?: string[]
+  match_count?: number
   selected_profile?: string
   selected_name?: string
   delay_ms?: number | null
 }
+export type PresetPreview = { ids: string[]; total: number; limit: number }
 export type PresetPingResult = { id: string; name: string; ok: boolean; delay_ms: number; code: string }
 export type PresetPing = { preset_id: string; at: number; test_url: string; results: PresetPingResult[] }
 export type Status = {
@@ -138,49 +141,15 @@ export type Status = {
   profiles: Profile[]
   presets?: Preset[]
   preset_ping?: PresetPing | null
+  preset_error?: string | null
   subscriptions?: Subscription[]
   last_import?: ImportSummary
 }
 
-export const PRESET_CANDIDATE_LIMIT = 64
-
-function presetTerms(values: string[]): string[] {
-  return [...new Set(values.map(value => value.trim().toLowerCase()).filter(Boolean))]
-}
-
-/** Mirrors the controller: name substring, include OR, exclude wins, IKEv2 excluded. */
-export function matchesPreset(profile: Pick<Profile, 'name' | 'protocol'>, include: string[], exclude: string[]): boolean {
-  if (profile.protocol === 'ikev2') return false
-  const name = profile.name.toLowerCase()
-  if (presetTerms(exclude).some(term => name.includes(term))) return false
-  const included = presetTerms(include)
-  return included.length === 0 || included.some(term => name.includes(term))
-}
-
-export function presetCandidates(
-  profiles: Profile[],
-  preset: Pick<Preset, 'include' | 'exclude' | 'order'>,
-  limit = PRESET_CANDIDATE_LIMIT,
-) {
-  const matched = profiles
-    .filter(profile => matchesPreset(profile, preset.include, preset.exclude))
-    .sort((left, right) => left.name.toLowerCase().localeCompare(right.name.toLowerCase()))
-  const ordered: Profile[] = []
-  for (const id of preset.order) {
-    const profile = matched.find(item => item.id === id)
-    if (profile && !ordered.some(item => item.id === id) && ordered.length < limit) ordered.push(profile)
-  }
-  for (const profile of matched) {
-    if (ordered.length >= limit) break
-    if (!ordered.some(item => item.id === profile.id)) ordered.push(profile)
-  }
-  return { profiles: ordered, ids: ordered.map(profile => profile.id), total: matched.length, tooMany: matched.length > limit }
-}
-
-/** Candidate ids with the saved custom order first and the remaining names after it. */
-export function presetOrder(order: string[], candidates: Profile[]): string[] {
-  const ids = candidates.map(profile => profile.id)
-  return [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))]
+/** Resolve device-selected candidate ids without re-implementing matching. */
+export function presetProfiles(profiles: Profile[], ids: string[]): Profile[] {
+  const index = new Map(profiles.map(profile => [profile.id, profile]))
+  return ids.map(id => index.get(id)).filter((profile): profile is Profile => profile !== undefined)
 }
 
 export function presetModeLabel(mode: PresetMode): string {

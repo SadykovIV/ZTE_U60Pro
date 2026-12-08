@@ -167,6 +167,7 @@ fn public_action(action: &str) -> bool {
         "preset_activate",
         "preset_deactivate",
         "preset_ping",
+        "preset_preview",
         "preset_launcher",
         "configure_wifi",
         "recover",
@@ -184,6 +185,7 @@ mod tests {
             "VPN_DELETE_CONFIRMATION_REQUIRED");
         assert!(public_action("save_ikev2"));
         assert!(public_action("preset_ping"));
+        assert!(public_action("preset_preview"));
         assert!(public_action("preset_launcher"));
         assert!(!public_action("preset_select"));
         assert!(!public_action("ipsec"));

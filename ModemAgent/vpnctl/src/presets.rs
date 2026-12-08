@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
@@ -220,17 +221,34 @@ fn check_store(store: &Store) -> Result<()> {
     Ok(())
 }
 
+fn parse(bytes: &[u8]) -> Result<Store> {
+    let store: Store = serde_json::from_slice(bytes).map_err(|_| "VPN_PRESET_UNAVAILABLE")?;
+    check_store(&store).map_err(|_| "VPN_PRESET_UNAVAILABLE")?;
+    Ok(store)
+}
+
+fn lenient(loaded: Result<Store>) -> (Store, Option<&'static str>) {
+    match loaded {
+        Ok(store) => (store, None),
+        Err(code) => (Store { schema_version: 1, ..Store::default() }, Some(code)),
+    }
+}
+
+/// Preset storage failure is local: status and profile operations continue with
+/// an empty store while preset mutations still fail through [`load`].
+pub fn load_lenient() -> (Store, Option<&'static str>) {
+    lenient(load())
+}
+
 pub fn load() -> Result<Store> {
     let file = crate::path("presets.json");
     match std::fs::symlink_metadata(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Store { schema_version: 1, ..Store::default() }),
-        Err(_) => Err("VPN_INVALID_STATE"),
-        Ok(metadata) if !metadata.is_file() => Err("VPN_INVALID_STATE"),
+        Err(_) => Err("VPN_PRESET_UNAVAILABLE"),
+        Ok(metadata) if !metadata.is_file() => Err("VPN_PRESET_UNAVAILABLE"),
         Ok(_) => {
-            let store: Store = serde_json::from_slice(&crate::read(&file, FILE_LIMIT)?)
-                .map_err(|_| "VPN_INVALID_STATE")?;
-            check_store(&store)?;
-            Ok(store)
+            let bytes = crate::read(&file, FILE_LIMIT).map_err(|_| "VPN_PRESET_UNAVAILABLE")?;
+            parse(&bytes)
         }
     }
 }
@@ -307,8 +325,7 @@ pub fn matches_name(preset: &Preset, name: &str) -> bool {
     included && !excluded
 }
 
-/// Profiles shown by the name/country filter, sorted by name and capped for display/probing.
-pub fn match_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
+fn all_matches(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
     let mut matched: Vec<&Value> = profiles
         .iter()
         .filter(|profile| {
@@ -320,16 +337,34 @@ pub fn match_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
     let total = matched.len();
     let ids = matched
         .iter()
-        .take(CANDIDATE_LIMIT)
         .filter_map(|profile| profile["id"].as_str().map(str::to_owned))
         .collect();
     (ids, total)
 }
 
-/// Fastest/Fallback use every filter match. Manual fallback uses only the
-/// explicitly selected profiles, in click order.
-pub fn candidate_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
-    let (matched, total) = match_ids(preset, profiles);
+/// Profiles shown by the name/country filter. Manual selections come first so
+/// they survive the display cap; the remaining matches follow by name.
+pub fn match_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
+    let (matched, total) = all_matches(preset, profiles);
+    if preset.mode != Mode::Manual {
+        return (matched.into_iter().take(CANDIDATE_LIMIT).collect(), total);
+    }
+    let mut ordered: Vec<String> = preset.order.iter()
+        .filter(|id| matched.iter().any(|value| value == *id))
+        .cloned()
+        .collect();
+    for id in matched {
+        if ordered.len() >= CANDIDATE_LIMIT {
+            break;
+        }
+        if !ordered.contains(&id) {
+            ordered.push(id);
+        }
+    }
+    (ordered, total)
+}
+
+fn select_candidates(preset: &Preset, matched: Vec<String>, total: usize) -> (Vec<String>, usize) {
     if preset.mode == Mode::Manual {
         let selected: Vec<String> = preset.order.iter()
             .filter(|id| matched.iter().any(|value| value == *id))
@@ -339,6 +374,53 @@ pub fn candidate_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize
         return (selected, count);
     }
     (matched, total)
+}
+
+/// Fastest/Fallback use every filter match. Manual fallback uses only the
+/// explicitly selected profiles, in click order.
+pub fn candidate_ids(preset: &Preset, profiles: &[Value]) -> (Vec<String>, usize) {
+    let (matched, total) = match_ids(preset, profiles);
+    select_candidates(preset, matched, total)
+}
+
+fn preview_rows(
+    include: Vec<String>,
+    exclude: Vec<String>,
+    mode: Mode,
+    order: Vec<String>,
+    profiles: &[Value],
+) -> Result<Value> {
+    if order.len() > CANDIDATE_LIMIT {
+        return Err("VPN_INVALID_REQUEST");
+    }
+    let mut unique = Vec::new();
+    for value in order {
+        if !profile::valid_id(&value) {
+            return Err("VPN_INVALID_PROFILE_ID");
+        }
+        if !unique.contains(&value) {
+            unique.push(value);
+        }
+    }
+    let preset = Preset {
+        id: String::new(),
+        name: String::new(),
+        include: terms(include)?,
+        exclude: terms(exclude)?,
+        mode,
+        order: if mode == Mode::Manual { unique } else { Vec::new() },
+        test_url: DEFAULT_TEST_URL.into(),
+        interval: DEFAULT_INTERVAL,
+    };
+    let (ids, total) = match_ids(&preset, profiles);
+    Ok(json!({"ids": ids, "total": total, "limit": CANDIDATE_LIMIT}))
+}
+
+/// Matching preview for unsaved drafts. Uses the same filter, mode order and
+/// cap as a saved preset so the UI never needs a second implementation.
+pub fn preview(include: Vec<String>, exclude: Vec<String>, mode: Mode, order: Vec<String>) -> Result<Value> {
+    let catalog = crate::catalog()?;
+    preview_rows(include, exclude, mode, order, &catalog.profiles)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -752,6 +834,269 @@ pub fn ping_probe(preset: &Preset, ids: &[String], profiles: &[Value]) -> Result
     last
 }
 
+fn auto_ping(preset: &Preset, ids: &[String], profiles: &[Value]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let (results, at) = if let Some((results, at)) = cached_results(preset, ids, crate::timestamp()) {
+        (results, at)
+    } else {
+        let results = ping_probe(preset, ids, profiles)?;
+        let at = crate::timestamp();
+        remember_ping(&preset.test_url, &results, at);
+        (results, at)
+    };
+    let mut store = load()?;
+    store.ping = Some(PingReport {
+        preset_id: preset.id.clone(),
+        at,
+        test_url: preset.test_url.clone(),
+        results,
+    });
+    save(&store)
+}
+
+/// Saves a preset after validating it against the catalog. Preset-only: no
+/// profile state or status field is read or written here.
+pub fn save_preset(input: Input, id: Option<&str>) -> Result<()> {
+    let mut store = load()?;
+    let preset = build(input, id)?;
+    if id.is_some() && !store.presets.iter().any(|item| item.id == preset.id) {
+        return Err("VPN_PRESET_NOT_FOUND");
+    }
+    let preset_id = preset.id.clone();
+    let catalog = crate::catalog()?;
+    let (_, total) = candidate_ids(&preset, &catalog.profiles);
+    if total == 0 {
+        return Err("VPN_PRESET_EMPTY");
+    }
+    let created = store.upsert(preset)?;
+    save(&store)?;
+    crate::audit(if created { "preset_created" } else { "preset_saved" }, &preset_id)
+}
+
+pub fn delete_preset(id: &str) -> Result<()> {
+    let mut store = load()?;
+    store.find(id)?;
+    if store.active == id {
+        crate::commit_live_deletion(|| crate::manager("disable"))?;
+    }
+    store.remove(id);
+    save(&store)?;
+    crate::audit("preset_deleted", id)
+}
+
+pub fn deactivate_preset(id: &str) -> Result<()> {
+    let store = load()?;
+    if store.active != id {
+        return Err("VPN_PRESET_NOT_ACTIVE");
+    }
+    crate::manager("disable")?;
+    crate::audit("preset_deactivated", id)
+}
+
+/// Applies the active preset when VPN is turned on. Returns false when no
+/// usable preset is stored, so the caller falls back to the profile runtime.
+pub fn resume_active() -> Result<bool> {
+    let (store, preset_error) = load_lenient();
+    if preset_error.is_some() || store.active.is_empty() {
+        return Ok(false);
+    }
+    let id = store.active.clone();
+    activate_preset(&id)?;
+    Ok(true)
+}
+
+pub fn activate_preset(id: &str) -> Result<()> {
+    let store = load()?;
+    let preset = store.find(id)?.clone();
+    let catalog = crate::catalog()?;
+    let (ids, total) = candidate_ids(&preset, &catalog.profiles);
+    if total == 0 {
+        return Err("VPN_PRESET_EMPTY");
+    }
+    if total > CANDIDATE_LIMIT {
+        return Err("VPN_PRESET_TOO_MANY");
+    }
+    let config = runtime_config(&preset, &ids, &catalog.profiles)?;
+    crate::validate_config(config.clone())?;
+    let live = crate::json_file(&crate::path("config.json")).ok();
+    if store.active == id
+        && live.as_ref().is_some_and(|value| applied(&preset, &ids, value))
+        && crate::path("config.json").is_file()
+    {
+        crate::manager("enable")?;
+        crate::audit("preset_activated", id)?;
+        return Ok(());
+    }
+    // Publish a complete rollback snapshot before changing either live file.
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(crate::path("transaction.preparing"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    for file in ["config.json", "active"] {
+        if crate::path(file).exists() {
+            crate::atomic(
+                &crate::path(&format!("transaction.preparing/{file}")),
+                &crate::read(&crate::path(file), 128 * 1024)?,
+            )?;
+        }
+    }
+    fs::rename(crate::path("transaction.preparing"), crate::path("transaction"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(crate::ROOT)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    crate::write_json(&crate::path("config.json"), &config)?;
+    crate::connect_profile(crate::manager)?;
+    crate::atomic(&crate::path("active"), ids[0].as_bytes())?;
+    fs::rename(crate::path("transaction"), crate::path("transaction.done"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(crate::ROOT)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    fs::remove_dir_all(crate::path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
+    let mut store = load()?;
+    store.active = id.to_owned();
+    store.selection.remove(id);
+    save(&store)?;
+    if let Err(code) = auto_ping(&preset, &ids, &catalog.profiles) {
+        let _ = crate::audit_event("preset_ping_pending", id, Some(code));
+    }
+    crate::audit("preset_activated", id)
+}
+
+pub fn ping_preset(id: &str) -> Result<()> {
+    let store = load()?;
+    let preset = store.find(id)?.clone();
+    let catalog = crate::catalog()?;
+    let (ids, total) = match_ids(&preset, &catalog.profiles);
+    if total == 0 {
+        return Err("VPN_PRESET_EMPTY");
+    }
+    if total > CANDIDATE_LIMIT {
+        return Err("VPN_PRESET_TOO_MANY");
+    }
+    let results = ping_probe(&preset, &ids, &catalog.profiles)?;
+    let at = crate::timestamp();
+    remember_ping(&preset.test_url, &results, at);
+    let mut store = load()?;
+    store.ping = Some(PingReport {
+        preset_id: id.to_owned(),
+        at,
+        test_url: preset.test_url.clone(),
+        results,
+    });
+    save(&store)?;
+    crate::audit("preset_pinged", id)
+}
+
+pub fn sync_active() -> Result<()> {
+    let (mut store, preset_error) = load_lenient();
+    if preset_error.is_some() || store.active.is_empty() {
+        return Ok(());
+    }
+    if let Ok(now) = group_now() {
+        if !now.is_empty() && store.selection.get(&store.active) != Some(&now) {
+            let active = store.active.clone();
+            store.selection.insert(active, now.clone());
+            save(&store)?;
+            crate::atomic(&crate::path("active"), now.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn clear_selection() -> Result<()> {
+    let (mut store, preset_error) = load_lenient();
+    if preset_error.is_some() {
+        return Ok(());
+    }
+    if !store.active.is_empty() {
+        store.selection.remove(&store.active);
+        store.active.clear();
+        store.ping = None;
+        save(&store)?;
+    }
+    Ok(())
+}
+
+pub fn clear_if_gone() -> Result<()> {
+    let (mut store, preset_error) = load_lenient();
+    if preset_error.is_some() {
+        return Ok(());
+    }
+    if !store.active.is_empty() && crate::active()?.is_empty() {
+        store.selection.remove(&store.active);
+        store.active.clear();
+        store.ping = None;
+        save(&store)?;
+    }
+    Ok(())
+}
+
+pub fn fresh_ping(store: &Store) -> Option<&PingReport> {
+    let now = crate::timestamp();
+    store.ping.as_ref().filter(|ping| now.saturating_sub(ping.at) <= PING_TTL)
+}
+
+/// A live preset group can pick a different member than the stored active
+/// profile. Profile status keeps using the caller's value when no preset runs.
+pub fn live_active(store: &Store, active: String, running: bool) -> String {
+    if !store.active.is_empty() && running {
+        if let Ok(now) = group_now() {
+            if !now.is_empty() {
+                return now;
+            }
+        }
+    }
+    active
+}
+
+/// Status projection for every stored preset. Additive: profile rows and all
+/// existing status fields are produced by the caller, not here.
+pub fn status_rows(
+    store: &Store,
+    profiles: &[Value],
+    active: &str,
+    live: Option<&Value>,
+    fresh_ping: Option<&PingReport>,
+) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    for preset in &store.presets {
+        let (matched, match_total) = match_ids(preset, profiles);
+        let (ids, total) = select_candidates(preset, matched.clone(), match_total);
+        let is_active = preset.id == store.active;
+        let selected = if is_active {
+            active.to_owned()
+        } else {
+            store.selection.get(&preset.id).cloned().unwrap_or_default()
+        };
+        let selected_name = profiles.iter()
+            .find(|profile| profile["id"].as_str() == Some(selected.as_str()))
+            .and_then(|profile| profile["name"].as_str())
+            .unwrap_or("")
+            .to_owned();
+        let delay = fresh_ping
+            .filter(|ping| ping.preset_id == preset.id)
+            .and_then(|ping| ping.results.iter().find(|result| result.id == selected && result.ok))
+            .map(|result| result.delay_ms);
+        let mut entry = serde_json::to_value(preset).map_err(|_| "VPN_INVALID_STATE")?;
+        entry["mode"] = json!(preset.mode.as_str());
+        entry["active"] = json!(is_active);
+        entry["applied"] = json!(is_active && live.is_some_and(|value| applied(preset, &ids, value)));
+        entry["match_ids"] = json!(matched);
+        entry["match_count"] = json!(match_total);
+        entry["candidate_count"] = json!(total);
+        entry["candidate_limit"] = json!(CANDIDATE_LIMIT);
+        entry["selected_profile"] = json!(selected);
+        entry["selected_name"] = json!(selected_name);
+        entry["delay_ms"] = json!(delay);
+        rows.push(entry);
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1002,5 +1347,120 @@ mod tests {
     fn chunked_api_bodies_are_decoded() {
         assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
         assert!(dechunk(b"5\r\nabc").is_err());
+    }
+
+    #[test]
+    fn corrupt_store_is_isolated_as_unavailable() {
+        assert_eq!(parse(b"{").unwrap_err(), "VPN_PRESET_UNAVAILABLE");
+        assert_eq!(
+            parse(br#"{"schema_version":1,"presets":[{"id":"bad"}]}"#).unwrap_err(),
+            "VPN_PRESET_UNAVAILABLE"
+        );
+        let (store, error) = lenient(parse(b"{"));
+        assert!(store.presets.is_empty() && store.active.is_empty());
+        assert_eq!(error, Some("VPN_PRESET_UNAVAILABLE"));
+        let (store, error) = lenient(Ok(Store { schema_version: 1, ..Store::default() }));
+        assert_eq!(error, None);
+        assert_eq!(store.schema_version, 1);
+    }
+
+    #[test]
+    fn status_projection_reports_mode_counts_and_selected_profile() {
+        let mut active = preset();
+        active.id = "10000000-0000-0000-0000-000000000001".into();
+        let mut manual = preset();
+        manual.id = "10000000-0000-0000-0000-000000000002".into();
+        manual.name = "Manual".into();
+        manual.mode = Mode::Manual;
+        manual.include.clear();
+        manual.exclude.clear();
+        manual.order = vec!["20000000-0000-0000-0000-000000000002".into()];
+        let profiles = vec![
+            profile("20000000-0000-0000-0000-000000000001", "CN-A", "vless"),
+            profile("20000000-0000-0000-0000-000000000002", "CN-B", "vless"),
+            profile("20000000-0000-0000-0000-000000000003", "US-A", "vless"),
+        ];
+        let mut store = Store {
+            schema_version: 1,
+            presets: vec![active.clone(), manual.clone()],
+            active: active.id.clone(),
+            ..Store::default()
+        };
+        store.selection.insert(manual.id.clone(), "20000000-0000-0000-0000-000000000002".into());
+        let ping = PingReport {
+            preset_id: active.id.clone(),
+            at: 100,
+            test_url: active.test_url.clone(),
+            results: vec![PingResult {
+                id: "20000000-0000-0000-0000-000000000002".into(),
+                name: "CN-B".into(),
+                ok: true,
+                delay_ms: 87,
+                code: String::new(),
+            }],
+        };
+        let rows = status_rows(&store, &profiles, "20000000-0000-0000-0000-000000000002", None, Some(&ping)).unwrap();
+        assert_eq!(rows[0]["mode"], "fastest");
+        assert_eq!(rows[0]["active"], true);
+        assert_eq!(rows[0]["applied"], false);
+        assert_eq!(rows[0]["candidate_count"], 2);
+        assert_eq!(rows[0]["match_ids"], json!([
+            "20000000-0000-0000-0000-000000000001",
+            "20000000-0000-0000-0000-000000000002"
+        ]));
+        assert_eq!(rows[0]["match_count"], 2);
+        assert_eq!(rows[0]["selected_profile"], "20000000-0000-0000-0000-000000000002");
+        assert_eq!(rows[0]["selected_name"], "CN-B");
+        assert_eq!(rows[0]["delay_ms"], 87);
+        assert_eq!(rows[1]["mode"], "manual");
+        assert_eq!(rows[1]["active"], false);
+        assert_eq!(rows[1]["match_ids"], json!([
+            "20000000-0000-0000-0000-000000000002",
+            "20000000-0000-0000-0000-000000000001",
+            "20000000-0000-0000-0000-000000000003"
+        ]));
+        assert_eq!(rows[1]["match_count"], 3);
+        assert_eq!(rows[1]["candidate_count"], 1);
+        assert_eq!(rows[1]["selected_profile"], "20000000-0000-0000-0000-000000000002");
+        assert_eq!(rows[1]["selected_name"], "CN-B");
+        assert!(rows[1]["delay_ms"].is_null());
+    }
+
+    #[test]
+    fn preview_uses_the_same_filter_and_cap() {
+        let profiles = vec![
+            profile("20000000-0000-0000-0000-000000000001", "CN-A", "vless"),
+            profile("20000000-0000-0000-0000-000000000002", "CN-B", "vless"),
+            profile("20000000-0000-0000-0000-000000000003", "CN backup", "vless"),
+            profile("20000000-0000-0000-0000-000000000004", "US-A", "vless"),
+            profile("20000000-0000-0000-0000-000000000005", "CN-IKE", "ikev2"),
+        ];
+        let value = preview_rows(vec!["cn".into()], vec!["backup".into()], Mode::Fastest, Vec::new(), &profiles).unwrap();
+        assert_eq!(value["ids"], json!([
+            "20000000-0000-0000-0000-000000000001",
+            "20000000-0000-0000-0000-000000000002"
+        ]));
+        assert_eq!(value["total"], 2);
+        assert_eq!(value["limit"], CANDIDATE_LIMIT);
+        let manual = preview_rows(vec![], vec![], Mode::Manual, vec![
+            "20000000-0000-0000-0000-000000000002".into(),
+            "20000000-0000-0000-0000-000000000001".into(),
+        ], &profiles).unwrap();
+        assert_eq!(manual["ids"], json!([
+            "20000000-0000-0000-0000-000000000002",
+            "20000000-0000-0000-0000-000000000001",
+            "20000000-0000-0000-0000-000000000003",
+            "20000000-0000-0000-0000-000000000004"
+        ]));
+        assert!(preview_rows(vec!["x".repeat(TERM_LENGTH + 1)], vec![], Mode::Fastest, Vec::new(), &profiles).is_err());
+        assert!(preview_rows((0..=TERM_LIMIT).map(|_| "x".to_string()).collect(), vec![], Mode::Fastest, Vec::new(), &profiles).is_err());
+        assert_eq!(
+            preview_rows(vec![], vec![], Mode::Manual, (0..=CANDIDATE_LIMIT).map(|_| "x".to_string()).collect(), &profiles).unwrap_err(),
+            "VPN_INVALID_REQUEST"
+        );
+        assert_eq!(
+            preview_rows(vec![], vec![], Mode::Manual, vec!["bad".into()], &profiles).unwrap_err(),
+            "VPN_INVALID_PROFILE_ID"
+        );
     }
 }
