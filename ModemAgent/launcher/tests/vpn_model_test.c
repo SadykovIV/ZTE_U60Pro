@@ -102,6 +102,9 @@ int main(void) {
     CHECK(vpn_parse_status(&out, json));
     expected.valid = 1; expected.enabled = 1; expected.running = 0; expected.network_ok = 1; expected.count = 1; expected.ikev2_state = IKEV2_DISCONNECTED; expected.subscription_count = 0; memset(expected.subscriptions,0,sizeof expected.subscriptions);
     memset(expected.profiles, 0, sizeof expected.profiles);
+    memset(expected.presets, 0, sizeof expected.presets); expected.preset_count = 0;
+    expected.presets_visible = 1;
+    memset(expected.active_preset, 0, sizeof expected.active_preset);
     strcpy(expected.profiles[0].id, id); strcpy(expected.profiles[0].name, "Тест"); expected.profiles[0].active = 1;
     memset(expected.ssid, 0, sizeof expected.ssid); strcpy(expected.ssid, "Test WiFi");
     memset(expected.ssid_2g, 0, sizeof expected.ssid_2g); strcpy(expected.ssid_2g, "2G");
@@ -109,6 +112,31 @@ int main(void) {
     CHECK(!memcmp(&out, &expected, sizeof out)); /* Including errors, telemetry, generation and layout. */
     CHECK(vpn_parse_status(&out, reply("1.0", "false", "false", "false", "[]", "")));
     CHECK(out.count == 0 && !out.enabled && !out.running && !out.network_ok && !out.ssid[0]);
+
+    const char *preset_extras = ",\"active_preset\":\"01234567-89ab-cdef-0123-456789abcdef\",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":true,\"applied\":true,\"candidate_count\":3,\"selected_name\":\"CN-1\",\"delay_ms\":87}],\"preset_ping\":null";
+    CHECK(vpn_parse_status(&out, reply("1", "true", "true", "true", "[]", preset_extras)));
+    CHECK(out.preset_count == 1 && out.presets[0].active && out.presets[0].applied &&
+          !strcmp(out.presets[0].name, "CN") && !strcmp(out.presets[0].selected_name, "CN-1") &&
+          out.presets[0].delay_valid && out.presets[0].delay_ms == 87);
+    CHECK(!strcmp(out.active_preset, "01234567-89ab-cdef-0123-456789abcdef"));
+    const char *preset_null_delay = ",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":false,\"applied\":false,\"candidate_count\":3,\"selected_name\":\"\",\"delay_ms\":null}]";
+    CHECK(vpn_parse_status(&out, reply("1", "true", "false", "true", "[]", preset_null_delay)));
+    CHECK(out.preset_count == 1 && !out.presets[0].delay_valid);
+    CHECK(vpn_parse_status(&out, reply("1", "true", "false", "true", "[]", ",\"preset_launcher_visible\":false")));
+    CHECK(!out.presets_visible);
+    CHECK(vpn_parse_status(&out, reply("1", "true", "false", "true", "[]", ",\"preset_launcher_visible\":true")));
+    CHECK(out.presets_visible);
+    const char *badpresets[] = {
+        ",\"presets\":null", ",\"presets\":{}", ",\"presets\":[null]", ",\"presets\":[{}]",
+        ",\"presets\":[{\"id\":\"bad\",\"name\":\"CN\",\"active\":true,\"applied\":true,\"candidate_count\":1}]",
+        ",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":true,\"applied\":true,\"candidate_count\":true}]",
+        ",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":true,\"applied\":true,\"candidate_count\":1,\"delay_ms\":\"87\"}]",
+        ",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"line\\nname\",\"active\":true,\"applied\":true,\"candidate_count\":1}]",
+        ",\"presets\":[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":true,\"applied\":true,\"candidate_count\":1},{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"CN\",\"active\":false,\"applied\":false,\"candidate_count\":1}]",
+        ",\"active_preset\":\"bad\"",
+        ",\"preset_launcher_visible\":\"no\""
+    };
+    for (unsigned i = 0; i < sizeof badpresets / sizeof badpresets[0]; i++) reject(reply("1", "true", "false", "true", "[]", badpresets[i]));
 
     const char *ike_profile="[{\"id\":\"01234567-89ab-cdef-0123-456789abcdef\",\"name\":\"Work\",\"active\":true,\"protocol\":\"ikev2\",\"update_available\":false}]";
     CHECK(vpn_parse_status(&out,reply("1","true","true","true",ike_profile,",\"ikev2_state\":\"disconnected\",\"ikev2_connected\":false")));

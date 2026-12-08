@@ -6,8 +6,9 @@
 
 int main(void){
  unsigned catalogs=0,profiles=0;
- assert(VPN_VIEWPORT_Y==80&&VPN_VIEWPORT_Y+VPN_VIEWPORT_HEIGHT==422);
+ assert(VPN_VIEWPORT_Y==52&&VPN_VIEWPORT_Y+VPN_VIEWPORT_HEIGHT==422);
  assert(4*VPN_PROFILE_STEP+VPN_PROFILE_HEIGHT<=VPN_VIEWPORT_HEIGHT); /* Five complete rows. */
+ assert(VPN_SECTION_HEADING_HEIGHT==20&&VPN_PROFILE_HEIGHT==60);
  assert(VPN_PROFILE_EVENT_BASE>82); /* No overlap with native SIM/control events. */
  for(int total=0;total<=MAX_PROFILES;total++){
   int seen=0;

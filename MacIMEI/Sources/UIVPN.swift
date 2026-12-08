@@ -26,6 +26,7 @@ extension ContentView {
     @StudioState private var ikev2 = VPNIKEv2Configuration()
     @StudioState private var ikev2ID: String?
     @StudioState private var ikev2Name = "UserGate"
+    @StudioState private var presetLauncherVisible = true
     private var status: VPNStatus? { model.vpnInspection?.status }
     private var selected: VPNProfile? { status?.profiles.first { $0.id == selectedID } }
     private var ready: Bool { model.canManage && model.vpnInspection?.helperReady == true }
@@ -35,6 +36,7 @@ extension ContentView {
             StudioNote(symbol: "network", text: "Профили VPN хранятся на модеме. Программа управляет ими по SSH; те же профили доступны в агенте и на экране модема. Wi-Fi с VPN использует выбранный профиль, основная сеть сохраняет обычное подключение.")
             components
             profiles
+            presetLauncher
             importer
             ikev2Editor
             subscriptions
@@ -48,10 +50,11 @@ extension ContentView {
         } message: { Text(confirmationText) }
         .onChange(of: selectedID) { _ in renameName = selected?.name ?? "" }
         .onChange(of: status?.profiles.map(\.id)) { ids in marked.formIntersection(ids ?? []) }
+        .onChange(of: status?.presetLauncherVisible) { value in if let value { presetLauncherVisible = value } }
         .onChange(of: model.busy) { busy in
-            if !busy { wifi.refresh(status); if selected == nil { selectedID = "" }; renameName = selected?.name ?? "" }
+            if !busy { wifi.refresh(status); if selected == nil { selectedID = "" }; renameName = selected?.name ?? ""; presetLauncherVisible = status?.presetLauncherVisible ?? presetLauncherVisible }
         }
-        .onAppear { wifi.refresh(status) }
+        .onAppear { wifi.refresh(status); presetLauncherVisible = status?.presetLauncherVisible ?? true }
         .onChange(of: model.host) { _ in resetDeviceSelection() }
         .onChange(of: model.connected) { connected in if !connected { resetDeviceSelection() } }
         .onDisappear { uri = ""; configuration = ""; subscriptionURL = ""; wifi.password = ""; wifi.confirmation = ""; ikev2.password = ""; pending = nil }
@@ -157,6 +160,27 @@ extension ContentView {
                         .font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
                 }
             } else { Text(L10n.text("Обновите состояние, чтобы прочитать профили с модема.")).foregroundStyle(StudioStyle.secondary) }
+        }
+    }
+
+    private var presetLauncher: some View {
+        StudioCard {
+            Text(L10n.text("Пресеты на экране модема")).font(.system(size: 18, weight: .semibold))
+            if let visible = status?.presetLauncherVisible {
+                Toggle(isOn: Binding(get: { presetLauncherVisible }, set: { on in
+                    presetLauncherVisible = on
+                    model.performVPNProfile(.setPresetLauncherVisible(on))
+                })) {
+                    Text(L10n.text("Показывать группу «VPN пресеты» над профилями"))
+                }
+                .disabled(!ready || model.busy)
+                Text(L10n.text("На экране появится горизонтальный ряд всех сохранённых пресетов. Профили останутся ниже."))
+                    .font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
+                if visible != presetLauncherVisible { Text(L10n.text("Применяю выбор…")).font(.system(size: 12)).foregroundStyle(StudioStyle.secondary) }
+            } else {
+                Text(L10n.text("Обновите компоненты VPN, чтобы включить группу пресетов."))
+                    .foregroundStyle(StudioStyle.secondary)
+            }
         }
     }
 
