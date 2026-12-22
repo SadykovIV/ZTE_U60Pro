@@ -188,6 +188,20 @@ int backend_action(int enable,const char *id){
  state.busy=1;state.error=0;state.error_code[0]=0;state.operation_error[0]=0;state.generation++;pending=2;pthread_cond_signal(&cond);pthread_mutex_unlock(&mutex);return 1;
 }
 
+int backend_preset(const char *id){
+ pthread_mutex_lock(&mutex);
+ if(!uuid(id)||!started||!state.valid||state.busy||pending>=2||!state.preset_count){pthread_mutex_unlock(&mutex);return 0;}
+ int index=-1;
+ for(int i=0;i<state.preset_count;i++)if(!strcmp(state.presets[i].id,id)){index=i;break;}
+ if(index<0){pthread_mutex_unlock(&mutex);return 0;}
+ const struct preset_summary *preset=&state.presets[index];
+ if(!preset->candidate_count||(preset->active&&state.enabled&&!preset->applied)){pthread_mutex_unlock(&mutex);return 0;}
+ const char *action=preset->active&&state.enabled?"preset_deactivate":"preset_activate";
+ snprintf(request,sizeof request,"{\"action\":\"%s\",\"id\":\"%s\"}",action,preset->id);
+ memset(&state.subscription_update,0,sizeof state.subscription_update);
+ state.busy=1;state.error=0;state.error_code[0]=0;state.operation_error[0]=0;state.generation++;pending=2;pthread_cond_signal(&cond);pthread_mutex_unlock(&mutex);return 1;
+}
+
 int backend_update_subscriptions(void){
  pthread_mutex_lock(&mutex);
  if(!started||!vpn_can_update_subscriptions(&state)||pending>=2){pthread_mutex_unlock(&mutex);return 0;}

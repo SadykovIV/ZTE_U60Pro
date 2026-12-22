@@ -87,3 +87,149 @@ export async function updateSubscriptionsSequentially(
   }
   return results
 }
+
+export type Profile = {
+  id: string
+  name: string
+  transport: string
+  warnings: string[]
+  active: boolean
+  protocol?: string
+  subscription_id?: string
+  update_available?: boolean
+  removed_from_subscription?: boolean
+}
+export type Subscription = { id: string; name: string; host: string; updated_at: string | number; profile_count: number }
+export type PresetMode = 'manual' | 'ordered' | 'fastest'
+export type Preset = {
+  id: string
+  name: string
+  include: string[]
+  exclude: string[]
+  mode: PresetMode
+  order: string[]
+  test_url: string
+  interval: number
+  active?: boolean
+  applied?: boolean
+  candidate_count?: number
+  candidate_limit?: number
+  match_ids?: string[]
+  match_count?: number
+  selected_profile?: string
+  selected_name?: string
+  delay_ms?: number | null
+}
+export type PresetPreview = { ids: string[]; total: number; limit: number }
+export type PresetPingResult = { id: string; name: string; ok: boolean; delay_ms: number; code: string }
+export type PresetPing = { preset_id: string; at: number; test_url: string; results: PresetPingResult[] }
+export type Status = {
+  schema_version: number
+  installed: boolean
+  profile_deletion_supported?: boolean
+  enabled?: boolean
+  core_running?: boolean
+  ikev2_connected?: boolean
+  ikev2_state?: 'waiting' | 'connected' | 'disconnected'
+  configured?: boolean
+  network_ok?: boolean
+  ssid?: string
+  active_profile?: string
+  active_preset?: string
+  recovery_pending?: boolean
+  screen?: { installed?: boolean; integrated?: boolean; active: boolean; ready: boolean; last_error?: string }
+  profiles: Profile[]
+  presets?: Preset[]
+  preset_ping?: PresetPing | null
+  preset_error?: string | null
+  subscriptions?: Subscription[]
+  last_import?: ImportSummary
+}
+
+/** Resolve device-selected candidate ids without re-implementing matching. */
+export function presetProfiles(profiles: Profile[], ids: string[]): Profile[] {
+  const index = new Map(profiles.map(profile => [profile.id, profile]))
+  return ids.map(id => index.get(id)).filter((profile): profile is Profile => profile !== undefined)
+}
+
+export function presetModeLabel(mode: PresetMode): string {
+  return ({ manual: 'Manual', ordered: 'Ordered failover', fastest: 'Fastest' } as Record<PresetMode, string>)[mode]
+}
+
+const COUNTRY_FLAGS: Record<string, { ru: string; en: string }> = {
+  '🇨🇳': { ru: 'Китай', en: 'China' },
+  '🇭🇰': { ru: 'Гонконг', en: 'Hong Kong' },
+  '🇸🇬': { ru: 'Сингапур', en: 'Singapore' },
+  '🇯🇵': { ru: 'Япония', en: 'Japan' },
+  '🇰🇷': { ru: 'Корея', en: 'Korea' },
+  '🇹🇼': { ru: 'Тайвань', en: 'Taiwan' },
+  '🇺🇸': { ru: 'США', en: 'United States' },
+  '🇨🇦': { ru: 'Канада', en: 'Canada' },
+  '🇬🇧': { ru: 'Великобритания', en: 'United Kingdom' },
+  '🇩🇪': { ru: 'Германия', en: 'Germany' },
+  '🇫🇷': { ru: 'Франция', en: 'France' },
+  '🇳🇱': { ru: 'Нидерланды', en: 'Netherlands' },
+  '🇨🇭': { ru: 'Швейцария', en: 'Switzerland' },
+  '🇸🇪': { ru: 'Швеция', en: 'Sweden' },
+  '🇫🇮': { ru: 'Финляндия', en: 'Finland' },
+  '🇵🇱': { ru: 'Польша', en: 'Poland' },
+  '🇦🇹': { ru: 'Австрия', en: 'Austria' },
+  '🇨🇿': { ru: 'Чехия', en: 'Czechia' },
+  '🇮🇹': { ru: 'Италия', en: 'Italy' },
+  '🇪🇸': { ru: 'Испания', en: 'Spain' },
+  '🇷🇴': { ru: 'Румыния', en: 'Romania' },
+  '🇱🇹': { ru: 'Литва', en: 'Lithuania' },
+  '🇱🇻': { ru: 'Латвия', en: 'Latvia' },
+  '🇪🇪': { ru: 'Эстония', en: 'Estonia' },
+  '🇺🇦': { ru: 'Украина', en: 'Ukraine' },
+  '🇰🇿': { ru: 'Казахстан', en: 'Kazakhstan' },
+  '🇦🇲': { ru: 'Армения', en: 'Armenia' },
+  '🇬🇪': { ru: 'Грузия', en: 'Georgia' },
+  '🇮🇱': { ru: 'Израиль', en: 'Israel' },
+  '🇹🇷': { ru: 'Турция', en: 'Turkey' },
+  '🇦🇪': { ru: 'ОАЭ', en: 'United Arab Emirates' },
+  '🇮🇳': { ru: 'Индия', en: 'India' },
+  '🇻🇳': { ru: 'Вьетнам', en: 'Vietnam' },
+  '🇹🇭': { ru: 'Таиланд', en: 'Thailand' },
+  '🇲🇾': { ru: 'Малайзия', en: 'Malaysia' },
+  '🇮🇩': { ru: 'Индонезия', en: 'Indonesia' },
+  '🇵🇭': { ru: 'Филиппины', en: 'Philippines' },
+  '🇦🇺': { ru: 'Австралия', en: 'Australia' },
+  '🇧🇷': { ru: 'Бразилия', en: 'Brazil' },
+  '🇲🇽': { ru: 'Мексика', en: 'Mexico' },
+  '🇦🇷': { ru: 'Аргентина', en: 'Argentina' },
+  '🇿🇦': { ru: 'ЮАР', en: 'South Africa' },
+}
+
+/** The first regional-indicator flag in a profile name, if the provider included one. */
+export function flagOf(name: string): string | undefined {
+  return name.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0]
+}
+
+export function countryName(flag: string, locale: 'ru' | 'en' = 'ru'): string {
+  return COUNTRY_FLAGS[flag]?.[locale] ?? flag
+}
+
+/** Two regional indicators decode to the ISO 3166 alpha-2 country code. */
+export function countryCode(flag: string): string {
+  const points = [...flag].map(char => char.codePointAt(0) ?? 0)
+  if (points.length !== 2 || points.some(point => point < 0x1F1E6 || point > 0x1F1FF)) return ''
+  return points.map(point => String.fromCharCode(65 + point - 0x1F1E6)).join('')
+}
+
+/** Country flags are not rendered by every platform font; show a code badge instead. */
+export function stripFlag(name: string): string {
+  const flag = flagOf(name)
+  return flag ? name.replace(flag, '').trim() : name
+}
+
+export function countryOptions(profiles: Profile[], locale: 'ru' | 'en' = 'ru') {
+  const flags = new Set<string>()
+  for (const profile of profiles) {
+    const flag = flagOf(profile.name)
+    if (flag) flags.add(flag)
+  }
+  return [...flags]
+    .map(flag => ({ flag, code: countryCode(flag), name: countryName(flag, locale) }))
+    .sort((left, right) => left.name.localeCompare(right.name, locale === 'ru' ? 'ru' : 'en'))
+}

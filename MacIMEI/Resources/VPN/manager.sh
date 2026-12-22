@@ -32,6 +32,7 @@ stop_backend() {
     if [ -d "$ROOT/ikev2" ]; then "$ROOT/ikev2.sh" cleanup || stop_failed=1; fi
     # Reconcile DNS/NAT even when the next profile uses the same backend.
     rm -f "$ROOT/firewall.backend"
+    rm -f "$ROOT/core.sock"
     [ "$stop_failed" = 0 ]
 }
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$ROOT/actions.log"; }
@@ -496,6 +497,7 @@ case "${1:-}" in
     ipa_active || ipa_prepare
     [ ! -f "$ROOT/core.log" ] || [ "$(wc -c < "$ROOT/core.log")" -lt 1048576 ] || mv "$ROOT/core.log" "$ROOT/core.previous.log"
     echo $$ > $ROOT/core.pid
+    rm -f "$ROOT/core.sock"
     kind=$(backend)
     runtime_wanted || exit 0
     if [ "$kind" = ikev2 ]; then

@@ -42,6 +42,27 @@ public sealed partial class MainWindow
                 panel.Children.Add(VpnButton("Установить / обновить", () => ExecuteAsync(ModemOperation.InstallVpn, (string[]?)null), () => VpnConnected && _snapshot?.IsRoot != false, true));
             panel.Children.Add(Muted("Установка добавляет контроллер и ядро VPN. Агент и страницы экрана устанавливаются отдельно в своих разделах."));
         });
+        if (vpn?.PresetLauncherVisible is bool visible)
+            AddCard("Пресеты на экране модема", "Отдельная группа над списком профилей. На экране видны все сохранённые пресеты, активный выделен.", panel =>
+        {
+            var toggle = new CheckBox
+            {
+                Content = Localization.Translate("Показывать группу «VPN пресеты» над профилями"),
+                IsChecked = visible,
+                IsEnabled = VpnReady
+            };
+            _vpnActions.Add((toggle, () => VpnReady));
+            toggle.IsCheckedChanged += (_, _) =>
+            {
+                if (_busy) return;
+                _ = ExecuteAsync(ModemOperation.SetPresetLauncherVisible, new Dictionary<string, string>
+                {
+                    ["preset_launcher_visible"] = (toggle.IsChecked == true).ToString().ToLowerInvariant()
+                });
+            };
+            panel.Children.Add(toggle);
+            panel.Children.Add(Muted("Профили остаются на той же странице ниже. Группа скрыта, если пресетов нет."));
+        });
         AddCard("Профили VPN", "Импорт сохраняет профиль без активации. Выбор профиля применяется также в агенте и на экране модема.", panel =>
         {
             panel.Children.Add(Muted(vpn is null ? "Обновите состояние, чтобы прочитать профили с модема." : vpn.Enabled ? "Wi-Fi с VPN включён" : "Wi-Fi с VPN выключен"));

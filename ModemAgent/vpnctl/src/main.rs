@@ -3,6 +3,7 @@ mod catalog;
 mod compatibility;
 mod legacy_runtime;
 mod ikev2;
+mod presets;
 mod profile;
 mod screen;
 mod subscription;
@@ -381,7 +382,14 @@ fn commit_deletion(catalog: &catalog::Catalog, targets: &std::collections::BTree
     write_catalog(&root.join(DELETION_PENDING), catalog)?;
     finish_deletion(root, disable)
 }
-fn new_id() -> Result<String> {
+/// Preset deletion has no catalog delta, but it still uses the deletion journal
+/// so the live files are only removed through the recoverable path.
+pub(crate) fn commit_live_deletion(disable: impl FnOnce() -> Result<()>) -> Result<()> {
+    let catalog = catalog()?;
+    write_catalog(&path(DELETION_PENDING), &catalog)?;
+    finish_deletion(Path::new(ROOT), disable)
+}
+pub(crate) fn new_id() -> Result<String> {
     let id = fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|_| "VPN_WRITE_FAILED")?;
     let id = id.trim();
     if !profile::valid_id(id) { return Err("VPN_WRITE_FAILED"); }
@@ -396,10 +404,6 @@ fn import_profile(mut p: Value) -> Result<()> {
     audit("import", &id)?;
     catalog.profiles.push(p);
     save_catalog(&catalog)
-}
-fn live_proxy(config: &Value) -> Value {
-    if config["backend"] == "ikev2" { config["ikev2"].clone() }
-    else { config["proxies"][0].clone() }
 }
 fn runtime_config(proxy: &Value) -> Value {
     if ikev2::is_ikev2(proxy) { json!({"backend":"ikev2","ikev2":proxy}) }
@@ -553,12 +557,21 @@ fn status() -> Result<Value> {
             wifi::PasswordMode::Main
         });
     let active = active()?;
-    let mut list = Vec::new();
+    let (store, preset_error) = presets::load_lenient();
     let catalog = catalog()?;
     let live = json_file(&path("config.json")).ok();
+    let running = core_running();
+    let active = presets::live_active(&store, active, running);
+    let fresh_ping = presets::fresh_ping(&store);
+    let preset_rows = presets::status_rows(&store, &catalog.profiles, &active, live.as_ref(), fresh_ping)?;
+    let preset_config = live.as_ref().is_some_and(|value| value["proxy-groups"].is_array());
+    let mut list = Vec::new();
     for p in &catalog.profiles {
-        let selected = p["id"].as_str()==Some(&active);
-        list.push(json!({"id":p["id"],"name":p["name"],"transport":p["proxy"]["network"].as_str().unwrap_or(""),"protocol":subscription::protocol(&p["proxy"]),"warnings":p["warnings"],"active":selected,"subscription_id":p["subscription_id"],"update_available":selected&&live.as_ref().is_some_and(|v| live_proxy(v)!=p["proxy"]),"removed_from_subscription":p["removed_from_subscription"]==true}));
+        let selected = p["id"].as_str()==Some(active.as_str());
+        let update_available = selected && live.as_ref()
+            .and_then(|value| presets::live_proxy_for(value, p["id"].as_str().unwrap_or("")))
+            .is_some_and(|value| !live_proxy_matches(&p["proxy"], &value, preset_config));
+        list.push(json!({"id":p["id"],"name":p["name"],"transport":p["proxy"]["network"].as_str().unwrap_or(""),"protocol":subscription::protocol(&p["proxy"]),"warnings":p["warnings"],"active":selected,"subscription_id":p["subscription_id"],"update_available":update_available,"removed_from_subscription":p["removed_from_subscription"]==true}));
     }
     list.sort_by_key(|p| p["name"].as_str().unwrap_or("").to_lowercase());
     let ike_active = live.as_ref().is_some_and(|v| v["backend"] == "ikev2");
@@ -573,8 +586,18 @@ fn status() -> Result<Value> {
     let enabled = configured && network["enabled"] == true && !path("runtime-disabled").exists();
     let subscriptions: Vec<Value> = catalog.subscriptions.iter().map(|s| json!({"id":s["id"],"name":s["name"],"host":s["host"],"updated_at":s["updated_at"],"profile_count":catalog.profiles.iter().filter(|p|p["subscription_id"]==s["id"]).count()})).collect();
     Ok(
-        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":core_running(),"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
+        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":running,"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"presets":preset_rows,"active_preset":store.active,"preset_ping":fresh_ping,"preset_launcher_visible":presets::launcher_visible(),"preset_error":preset_error,"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
     )
+}
+/// Preset configs name proxies by profile id so the core can address them.
+/// Ignore that encoding when comparing a live proxy with the catalog profile.
+fn live_proxy_matches(profile: &Value, live: &Value, preset_config: bool) -> bool {
+    if !preset_config {
+        return live == profile;
+    }
+    let mut live = live.clone();
+    live["name"] = profile["name"].clone();
+    &live == profile
 }
 fn validate(proxy: Value) -> Result<()> {
     if ikev2::is_ikev2(&proxy) {
@@ -583,7 +606,7 @@ fn validate(proxy: Value) -> Result<()> {
     }
     validate_config(profile::config(proxy, true))
 }
-fn validate_config(config: Value) -> Result<()> {
+pub(crate) fn validate_config(config: Value) -> Result<()> {
     let p = path("validate.json");
     write_json(&p, &config)?;
     let out = process_runner::output(
@@ -655,6 +678,47 @@ enum Request {
     SetEnabled {
         enabled: bool,
     },
+    PresetSave {
+        id: Option<String>,
+        name: String,
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        mode: presets::Mode,
+        #[serde(default)]
+        order: Vec<String>,
+        #[serde(default)]
+        test_url: Option<String>,
+        #[serde(default)]
+        interval: Option<u64>,
+    },
+    PresetDelete {
+        id: String,
+    },
+    PresetActivate {
+        id: String,
+    },
+    PresetDeactivate {
+        id: String,
+    },
+    PresetPing {
+        id: String,
+    },
+    PresetPreview {
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        mode: presets::Mode,
+        #[serde(default)]
+        order: Vec<String>,
+    },
+    PresetLauncher {
+        visible: bool,
+    },
     ConfigureWifi {
         ssid: String,
         password_mode: wifi::PasswordMode,
@@ -668,6 +732,11 @@ enum Request {
     ScreenClose,
 }
 fn dispatch(req: Request) -> Result<Value> {
+    // Editor preview must not hash the core or take the request lock on every
+    // keystroke; it only reads the catalog.
+    if let Request::PresetPreview { include, exclude, mode, order } = &req {
+        return presets::preview(include.clone(), exclude.clone(), *mode, order.clone());
+    }
     let updating = match &req {
         Request::SubscriptionUpdate { id, .. } if profile::valid_id(id) => Some(id.clone()),
         _ => None,
@@ -717,6 +786,9 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         recover_runtime(matches!(req, Request::SetEnabled { enabled: false }), manager)?;
     }
     finish_deletion(Path::new(ROOT), || manager("disable"))?;
+    if matches!(&req, Request::Delete { .. } | Request::DeleteProfiles { .. }) {
+        presets::sync_active()?;
+    }
     let mut summary = None;
     match req {
         Request::ConfigureWifi {
@@ -786,12 +858,14 @@ fn dispatch_inner(req: Request) -> Result<Value> {
             let targets = catalog.delete_subscription(&id)?;
             audit("subscription_delete_requested", &id)?;
             commit_deletion(&catalog, &targets, Path::new(ROOT), || manager("disable"))?;
+            presets::clear_if_gone()?;
         }
         Request::DeleteProfiles { ids } => {
             let mut catalog = catalog()?;
             let targets = catalog.delete_profiles(&ids)?;
             audit("delete_profiles_requested", "")?;
             commit_deletion(&catalog, &targets, Path::new(ROOT), || manager("disable"))?;
+            presets::clear_if_gone()?;
         }
         Request::Rename { id, name } => {
             let mut catalog = catalog()?;
@@ -851,14 +925,37 @@ fn dispatch_inner(req: Request) -> Result<Value> {
                 .and_then(|f| f.sync_all())
                 .map_err(|_| "VPN_WRITE_FAILED")?;
             fs::remove_dir_all(path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
+            presets::clear_selection()?;
             audit("activated", &id)?;
         }
         Request::SetEnabled { enabled } => {
             if enabled && path("wifi-settings.pending").exists() {
                 return Err("VPN_WIFI_SETTINGS_PENDING");
             }
-            audit(if enabled { "enable" } else { "disable" }, &active()?)?;
-            manager(if enabled { "enable" } else { "disable" })?;
+            if enabled {
+                if !presets::resume_active()? {
+                    audit("enable", &active()?)?;
+                    manager("enable")?;
+                }
+            } else {
+                audit("disable", &active()?)?;
+                manager("disable")?;
+            }
+        }
+        Request::PresetSave { id, name, include, exclude, mode, order, test_url, interval } => {
+            presets::save_preset(
+                presets::Input { name, include, exclude, mode, order, test_url, interval },
+                id.as_deref(),
+            )?;
+        }
+        Request::PresetDelete { id } => presets::delete_preset(&id)?,
+        Request::PresetActivate { id } => presets::activate_preset(&id)?,
+        Request::PresetDeactivate { id } => presets::deactivate_preset(&id)?,
+        Request::PresetPing { id } => presets::ping_preset(&id)?,
+        Request::PresetPreview { include, exclude, mode, order } => return presets::preview(include, exclude, mode, order),
+        Request::PresetLauncher { visible } => {
+            presets::set_launcher_visible(visible)?;
+            audit(if visible { "preset_launcher_shown" } else { "preset_launcher_hidden" }, "")?;
         }
         Request::Recover => {
             manager("recover")?;
@@ -867,14 +964,13 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         | Request::Details { .. }
         | Request::SubscriptionDetails { .. }
         | Request::ScreenOpen { .. }
-        | Request::ScreenClose => unreachable!(),
-    }
+        | Request::ScreenClose => unreachable!(),    }
     let mut status = status()?;
     if let Some(summary) = summary { status["last_import"] = summary; }
     Ok(status)
 }
 
-fn timestamp() -> u64 {
+pub(crate) fn timestamp() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 fn subscription_input(url: &str, documents: Option<Vec<String>>) -> Result<subscription::Parsed> {
@@ -1242,5 +1338,21 @@ mod wifi_request_tests {
         assert!(!directory.join("wifi-settings.pending").exists());
         assert!(directory.join("wifi-settings.json").exists());
         fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod live_proxy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn preset_proxy_ids_are_not_reported_as_updates() {
+        let profile = json!({"name":"Provider","type":"vless","server":"example.test","port":443});
+        let live = json!({"name":"30000000-0000-0000-0000-000000000001","type":"vless","server":"example.test","port":443});
+        assert!(live_proxy_matches(&profile, &live, true));
+        assert!(!live_proxy_matches(&profile, &live, false));
+        let changed = json!({"name":"30000000-0000-0000-0000-000000000001","type":"vless","server":"other.test","port":443});
+        assert!(!live_proxy_matches(&profile, &changed, true));
     }
 }

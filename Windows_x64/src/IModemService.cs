@@ -72,6 +72,7 @@ public enum ModemOperation
     VerifyBackupKey,
     CancelComponentCleanup,
     RefreshMemory,
+    SetPresetLauncherVisible,
 }
 
 public sealed record OperationRequest(
@@ -139,7 +140,8 @@ public sealed record VpnPageSnapshot(
     string? Ikev2State = null,
     string? CableNetwork = null,
     bool UsesCableController = false,
-    bool? NetworkOk = null);
+    bool? NetworkOk = null,
+    bool? PresetLauncherVisible = null);
 
 public sealed record VpnProfileSnapshot(string Id, string Name, string Transport, bool Active, string Protocol = "vless",
     string? SubscriptionId = null, bool UpdateAvailable = false, bool RemovedFromSubscription = false, IReadOnlyList<string>? Warnings = null);

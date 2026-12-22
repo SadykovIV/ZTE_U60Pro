@@ -88,6 +88,7 @@ test('shared profile list enables applying pending active updates and shows subs
       if (name === '../../ui/feedback') return { toast() {} }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_UNSUPPORTED_PROTOCOL: 'Unsupported protocol' } }
       return require(name)
@@ -176,6 +177,7 @@ for (const finalStatusFails of [false, true]) test(`update-all button preserves 
       if (name === '../../ui/feedback') return { toast() { assert.fail('A batch must show per-feed outcomes instead of an overall success toast') } }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_SUBSCRIPTION_FETCH: 'Could not download the subscription.' } }
       return require(name)
@@ -314,6 +316,13 @@ test('IKEv2 errors and routing explanation have English messages and Russian tra
   }
   for (const label of ['Edit IKEv2 profile', 'IKEv2 username', 'IKEv2 password', 'Server certificate identity', 'CA certificate (PEM)', 'VPN DNS server', 'IKEv2 tunnel', 'Connected', 'Disconnected']) assert.ok(exports.ruVpn[label], label)
 })
+test('preset storage errors have English messages and Russian translations', () => {
+  const exports = {}
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(`${__dirname}/../src/locales/ru-vpn.ts`, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports })
+  const message = exports.vpnErrors.VPN_PRESET_UNAVAILABLE
+  assert.ok(/^[A-Z]/.test(message), message)
+  assert.ok(/[А-Яа-я]/.test(exports.ruVpn[message]), message)
+})
 test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses the same profile ID', async () => {
   const exports = {}, states = [], refs = [], requests = []
   const initial = { schema_version: 1, installed: true, enabled: true, core_running: true, ikev2_connected: false, ikev2_state: 'waiting', active_profile: 'stable-id', profiles: [{ id: 'stable-id', name: 'Work VPN', protocol: 'ikev2', transport: 'udp', warnings: [], active: true }] }
@@ -338,6 +347,7 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
       if (name === '../../ui/feedback') return { toast() {} }
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: Form }
+      if (name === './VpnPresets') return { VpnPresets: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: {} }
       return require(name)
@@ -382,4 +392,32 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
   html = renderToStaticMarkup(render())
   assert.ok(html.includes('Disconnected'))
   assert.ok(!html.includes('Waiting for connection or push approval'))
+})
+
+test('preset profiles follow device candidate ids', () => {
+  const { presetProfiles, presetModeLabel } = loadModel()
+  const profiles = [
+    { id: 'a', name: 'CN-HK', protocol: 'vless' },
+    { id: 'b', name: 'CN backup', protocol: 'hysteria2' },
+  ]
+  assert.deepEqual(presetProfiles(profiles, ['b', 'a']).map(profile => profile.id), ['b', 'a'])
+  assert.deepEqual(presetProfiles(profiles, ['missing']), [])
+  assert.equal(presetModeLabel('fastest'), 'Fastest')
+})
+
+test('flag detection maps countries for the filter chips', () => {
+  const { flagOf, countryName, countryCode, stripFlag, countryOptions } = loadModel()
+  assert.equal(flagOf('🇭🇰 CN-HK-01'), '🇭🇰')
+  assert.equal(flagOf('plain node'), undefined)
+  assert.equal(countryName('🇫🇷'), 'Франция')
+  assert.equal(countryName('🇫🇷', 'en'), 'France')
+  assert.equal(countryCode('🇫🇷'), 'FR')
+  assert.equal(stripFlag('🇭🇰 CN-HK-01'), 'CN-HK-01')
+  const options = countryOptions([
+    { id: '1', name: '🇺🇸 US-LA', protocol: 'vless', transport: 'tcp', warnings: [], active: false },
+    { id: '2', name: '🇫🇷 FR-PAR', protocol: 'vless', transport: 'tcp', warnings: [], active: false },
+    { id: '3', name: '🇫🇷 FR-LYO', protocol: 'hysteria2', transport: 'udp', warnings: [], active: false },
+  ])
+  assert.deepEqual([...options.map(option => option.flag)].sort(), ['🇫🇷', '🇺🇸'])
+  assert.deepEqual([...options.map(option => option.code)].sort(), ['FR', 'US'])
 })

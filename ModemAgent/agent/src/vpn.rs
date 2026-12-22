@@ -84,15 +84,20 @@ fn verified_hash() -> Option<String> {
 }
 
 fn supports_action(hash: &str, action: &str) -> bool {
-    supported_helper(hash) && (!matches!(action, "cable_status" | "set_cable") || hash == CABLE_HELPER)
+    supported_helper(hash) && match action {
+        "cable_status" | "set_cable" => hash == CABLE_HELPER,
+        name if name.starts_with("preset_") => hash == HELPER_SHA,
+        _ => true,
+    }
 }
 
 fn execute(body: &Value) -> (u16, Value) {
     let Some(hash) = verified_hash() else {
         return error(503, "VPN_NOT_INSTALLED");
     };
-    if !supports_action(&hash, body["action"].as_str().unwrap_or_default()) {
-        return error(404, "VPN_CABLE_UNAVAILABLE");
+    let action = body["action"].as_str().unwrap_or_default();
+    if !supports_action(&hash, action) {
+        return error(404, if action.starts_with("preset_") { "VPN_PRESET_UNAVAILABLE" } else { "VPN_CABLE_UNAVAILABLE" });
     }
     let input = match serde_json::to_vec(body) {
         Ok(b) if b.len() <= REQUEST_LIMIT => b,
@@ -194,6 +199,13 @@ fn public_action(action: &str) -> bool {
         "screen_open",
         "screen_close",
         "set_enabled",
+        "preset_save",
+        "preset_delete",
+        "preset_activate",
+        "preset_deactivate",
+        "preset_ping",
+        "preset_preview",
+        "preset_launcher",
         "configure_wifi",
         "recover",
     ]
@@ -209,6 +221,13 @@ mod tests {
         assert_eq!(request(br#"{"action":"subscription_delete","id":"old-client"}"#).1["code"],
             "VPN_DELETE_CONFIRMATION_REQUIRED");
         assert!(public_action("save_ikev2"));
+        assert!(supports_action(HELPER_SHA, "preset_ping"));
+        assert!(!supports_action(CABLE_HELPER, "preset_ping"));
+        assert!(PREVIOUS_HELPER_SHAS.iter().all(|sha| !supports_action(sha, "preset_save")));
+        assert!(public_action("preset_ping"));
+        assert!(public_action("preset_preview"));
+        assert!(public_action("preset_launcher"));
+        assert!(!public_action("preset_select"));
         assert!(!public_action("ipsec"));
         assert!(!public_action("shell"));
         assert!(public_error_code("VPN_IKEV2_INVALID_CERTIFICATE"));

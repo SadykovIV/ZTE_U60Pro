@@ -83,6 +83,7 @@ enum VPNOperation: Sendable {
     case delete(String)
     case deleteProfiles([String])
     case setEnabled(Bool)
+    case setPresetLauncherVisible(Bool)
 
     static func isProfileLink(_ value: String) -> Bool {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,6 +119,7 @@ enum VPNOperation: Sendable {
         case .delete(let id): return ["action": "delete", "id": id]
         case .deleteProfiles(let ids): return ["action": "delete_profiles", "ids": ids]
         case .setEnabled(let enabled): return ["action": "set_enabled", "enabled": enabled]
+        case .setPresetLauncherVisible(let visible): return ["action": "preset_launcher", "visible": visible]
         }
     }
     var message: String {
@@ -132,6 +134,7 @@ enum VPNOperation: Sendable {
         case .delete: return "Профиль VPN удалён"
         case .deleteProfiles: return "Выбранные профили VPN удалены"
         case .setEnabled(let enabled): return enabled ? "Wi-Fi с VPN включён" : "Wi-Fi с VPN выключен"
+        case .setPresetLauncherVisible(let visible): return visible ? "Группа «VPN пресеты» показана на экране модема" : "Группа «VPN пресеты» скрыта на экране модема"
         }
     }
     func validate() throws {
@@ -185,6 +188,7 @@ enum VPNOperation: Sendable {
         case .rename(let id, let name): confirmed = after.profiles.contains { $0.id == id && $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }
         case .delete(let id): confirmed = !after.profiles.contains { $0.id == id }
         case .setEnabled(let enabled): confirmed = after.enabled == enabled
+        case .setPresetLauncherVisible(let visible): confirmed = after.presetLauncherVisible == visible
         }
         try require(confirmed, "Модем не подтвердил изменение VPN. Обновите состояние перед повтором.")
     }
@@ -216,6 +220,7 @@ struct VPNStatus: Decodable, Sendable {
     var recoveryPending = false
     var subscriptions: [VPNSubscription]?
     var lastImport: VPNImportSummary?
+    var presetLauncherVisible: Bool?
 
     var actualSSID: String { [ssid5G, ssid2G, Optional(ssid)].compactMap { $0 }.first { !$0.isEmpty } ?? "" }
     var editableSSID: String { desiredSsid.flatMap { $0.isEmpty ? nil : $0 } ?? (configured ? actualSSID : "ZTE-VPN") }

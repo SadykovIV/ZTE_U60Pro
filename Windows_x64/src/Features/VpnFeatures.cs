@@ -16,7 +16,8 @@ public sealed record VpnStatus(
     string? DesiredSsid, string? PasswordMode, bool SettingsSupported,
     IReadOnlyList<VpnProfile> Profiles, string ActiveProfile, string? Detail = null,
     IReadOnlyList<VpnSubscription>? Subscriptions = null, VpnImportSummary? LastImport = null, bool Ikev2Connected = false, string? Ikev2State = null,
-    string? CableNetwork = null, bool UsesCableController = false, bool? NetworkOk = null);
+    string? CableNetwork = null, bool UsesCableController = false, bool? NetworkOk = null,
+    bool? PresetLauncherVisible = null);
 
 public enum VpnPasswordMode { Main, Custom, Preserve }
 
@@ -118,6 +119,12 @@ public sealed partial class DeviceFeatureService
             "Некорректное состояние VPN (VPN_REPLY_INVALID).");
         return item.GetBoolean();
     }
+    private static bool? OptionalVpnBool(JsonElement value, string key)
+    {
+        if (!value.TryGetProperty(key, out var item)) return null;
+        Check(item.ValueKind is JsonValueKind.True or JsonValueKind.False, "Некорректное состояние VPN (VPN_REPLY_INVALID).");
+        return item.GetBoolean();
+    }
     private static string RejectedVpnCode(byte[] output)
     {
         if (output.Length > 262144) return "VPN_CONTROLLER_FAILED";
@@ -191,7 +198,8 @@ true
             settingsSupported, profiles, StringProperty(json, "active_profile") ?? "", helper ? null : cableController ? "Контроллер VPN требует проверки" : "Компоненты VPN требуют обновления; сохранённое состояние прочитано.",
             ParseVpnSubscriptions(json), ParseVpnImportSummary(json), BoolProperty(json, "ikev2_connected"), StringProperty(json, "ikev2_state"),
             cableController ? await ReadCableNetworkAsync(ct) : null, cableController,
-            json.TryGetProperty("network_ok", out _) ? RequiredVpnBool(json, "network_ok") : null);
+            json.TryGetProperty("network_ok", out _) ? RequiredVpnBool(json, "network_ok") : null,
+            helper && !cableController ? OptionalVpnBool(json, "preset_launcher_visible") : null);
     }
 
     private async Task<string> ReadCableNetworkAsync(CancellationToken ct)
@@ -445,6 +453,8 @@ true
     }
     public Task<VpnStatus> SetVpnEnabledAsync(bool enabled, CancellationToken ct = default)
         => VpnProfileMutationAsync(new { action = "set_enabled", enabled }, (_, after) => after.Enabled == enabled, ct);
+    public Task<VpnStatus> SetPresetLauncherVisibleAsync(bool visible, CancellationToken ct = default)
+        => VpnProfileMutationAsync(new { action = "preset_launcher", visible }, (_, after) => after.PresetLauncherVisible == visible, ct);
 
     public Task<VpnStatus> InstallVpnAsync(CancellationToken ct = default)
         => MutateAsync(async (identity, token) =>
