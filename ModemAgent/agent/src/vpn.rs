@@ -16,6 +16,7 @@ const HELPER_SHA: &str = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad
 // Keep reviewed controllers usable when only the agent is updated. The build
 // retains the previous source pin here; no device-provided hash is accepted.
 const PREVIOUS_HELPER_SHAS: &[&str] = &[
+    "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510",
     "f5e1c9e627e3e978ff535de79b95ff920d7318e7ea3ce713e5b174efe313ca0c",
     "cf15a6290316dd6832873e35972831a590d70cf0734eb93dbcd96aab87fab6f1",
     "b2c3fcfafeccd50fa3000ad5f8f66f1e42ff157b295cdda11dddd31571612af7",
@@ -49,37 +50,49 @@ fn error(status: u16, code: &str) -> (u16, Value) {
         json!({"ok":false,"code":code,"error":"VPN settings could not be updated. Refresh the status before retrying."}),
     )
 }
-fn verified() -> bool {
-    let Ok(root) = fs::symlink_metadata("/data/zte-vpn") else {
-        return false;
-    };
-    if !root.is_dir() || root.uid() != 0 || root.mode() & 0o777 != 0o700 {
-        return false;
+pub(crate) fn component_present() -> Option<bool> {
+    match fs::symlink_metadata(HELPER) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(false),
+        _ if verified_hash().is_some() => Some(true),
+        _ => None,
     }
-    let Ok(mut f) = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(HELPER)
-    else {
-        return false;
-    };
-    let Ok(m) = f.metadata() else { return false };
-    if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 || m.len() > 16 * 1024 * 1024 {
-        return false;
-    }
-    let mut bytes = Vec::new();
-    if f.by_ref()
-        .take(16 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return false;
-    }
-    supported_helper(&format!("{:x}", Sha256::digest(bytes)))
 }
+
+// Only the independently rebuilt 1.8.1 controller implements the cable API.
+// Metadata and the same bounded file read drive both discovery and dispatch.
+const CABLE_HELPER: &str = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510";
+
+fn verified_hash() -> Option<String> {
+    let root = fs::symlink_metadata("/data/zte-vpn").ok()?;
+    if !root.is_dir() || root.uid() != 0 || root.mode() & 0o777 != 0o700 {
+        return None;
+    }
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(HELPER).ok()?;
+    let m = file.metadata().ok()?;
+    if !m.is_file() || m.uid() != 0 || m.mode() & 0o122 != 0o100 || m.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    if std::io::copy(&mut file.by_ref().take(m.len() + 1), &mut hash).ok()? != m.len() {
+        return None;
+    }
+    let digest = format!("{:x}", hash.finalize());
+    supported_helper(&digest).then_some(digest)
+}
+
+fn supports_action(hash: &str, action: &str) -> bool {
+    supported_helper(hash) && (!matches!(action, "cable_status" | "set_cable") || hash == CABLE_HELPER)
+}
+
 fn execute(body: &Value) -> (u16, Value) {
-    if !verified() {
+    let Some(hash) = verified_hash() else {
         return error(503, "VPN_NOT_INSTALLED");
+    };
+    if !supports_action(&hash, body["action"].as_str().unwrap_or_default()) {
+        return error(404, "VPN_CABLE_UNAVAILABLE");
     }
     let input = match serde_json::to_vec(body) {
         Ok(b) if b.len() <= REQUEST_LIMIT => b,
@@ -127,6 +140,25 @@ pub fn status() -> (u16, Value) {
     }
     execute(&json!({"action":"status"}))
 }
+// Preserve the existing typed cable endpoint. An unsupported controller
+// cannot establish the selected network or accept a switch request.
+pub fn cable_status() -> (u16, Value) {
+    if matches!(fs::symlink_metadata(HELPER), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return error(404, "VPN_CABLE_UNAVAILABLE");
+    }
+    execute(&json!({"action":"cable_status"}))
+}
+
+pub fn cable_set(bytes: &[u8]) -> (u16, Value) {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Selection { guest: bool }
+    let Ok(value) = serde_json::from_slice::<Selection>(bytes) else {
+        return error(400, "VPN_INVALID_REQUEST");
+    };
+    execute(&json!({"action":"set_cable","guest":value.guest}))
+}
+
 pub fn request(bytes: &[u8]) -> (u16, Value) {
     if bytes.len() > REQUEST_LIMIT {
         return error(400, "VPN_INVALID_REQUEST");
@@ -181,6 +213,19 @@ mod tests {
         assert!(!public_action("shell"));
         assert!(public_error_code("VPN_IKEV2_INVALID_CERTIFICATE"));
         assert!(!public_error_code("VPN_IKEV2_error: password"));
+    }
+    #[test]
+    fn cable_support_depends_on_the_exact_installed_controller() {
+        for action in ["set_cable", "cable_status"] {
+            assert!(supports_action(CABLE_HELPER, action));
+            assert!(!supports_action(HELPER_SHA, action));
+            assert!(!supports_action(&"f".repeat(64), action));
+            assert!(!public_action(action));
+        }
+        assert!(supports_action(HELPER_SHA, "status"));
+        assert!(supports_action(CABLE_HELPER, "status"));
+        assert_eq!(cable_set(br#"{"guest":"yes"}"#).0, 400);
+        assert_eq!(cable_set(br#"{"guest":false,"extra":1}"#).0, 400);
     }
     #[test]
     fn previous_b31_controller_remains_supported_after_agent_update() {

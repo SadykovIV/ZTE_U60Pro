@@ -6,8 +6,8 @@ namespace ZteImeiStudio.Windows.Core;
 /// <summary>The same pinned build is installed permanently and used by private desktop RPC.</summary>
 public static class AgentPackage
 {
-    public const string Version = "2.12.0";
-    public const string Sha256 = "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf";
+    public const string Version = "2.13.0-preview.2";
+    public const string Sha256 = "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380";
     // Verified app 1.24.3 build 38 and its preserved source/artifact receipt.
     public const string LegacyCardCheckSha256 = "413ba4b0a07540d6901e87e74c9730196eb3373cf35b8914e31a8194bfe5a839";
     public const string LegacyPublicSha256 = "c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346";
@@ -22,6 +22,9 @@ public static class AgentPackage
     public const string LegacyLocalEsimRecoverySha256 = "e9f3e2170a7a2fa80a4836fd7d0db92c4aa119b4b8cceaa0907450123de29d19";
     public static string? VersionForHash(string hash) => hash == Sha256 ? Version : hash switch
     {
+        "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a" => "2.12.3",
+        "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d" => "2.13.0-preview.1",
+        "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf" => "2.12.0",
         "10919284afa5c72fd1401fa7514d50e17e246cd3b29b54b899d6453493658c23" => "2.11.0",
         // Exact versions from preserved 1.24.21/1.24.22 and 1.25 candidate artifact receipts.
         "59af7b0b45ff2f0d280b6998fb573bd88f2b0d9c28017d8e6f2860b6c29bcbbd" => "2.9.0-esim.10",
@@ -48,9 +51,11 @@ public static class AgentPackage
     public static readonly IReadOnlySet<string> SupportedUpgradeHashes = new[] {
         Sha256,
         "0563f12c64311bf1058cd3a4136a0b328d07e1cba7b8e92b962ec5bf3c7e4215",
+        "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a",
         "07154bffefb022eff87c46deb51b73501110edd6e6bf9248ccbec248b2fbe56e",
         "076824a90eec46702744ae0f383872841d3c4704216ae32de4725f906f86a550",
         "0ab7839ccd1b5930d8dcc74665f1ccfc30d0ad74746f73130760da66343c6659",
+        "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d",
         "0fb443a2d4bda4428b1a563953ec2d75bd851b229acdbeb7c61ae81a1ea6c11e",
         "10919284afa5c72fd1401fa7514d50e17e246cd3b29b54b899d6453493658c23",
         "14a13967eb95d8ec211a4d3f5bb67684592b86fdb4ff36f7e77d0a91337b374c",
@@ -90,6 +95,7 @@ public static class AgentPackage
         "c0506cb59856efd628dc44853c2169420e4f5c458b7ffc8ef426a003c5eb6206",
         "c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346",
         "c7fd7f594db16c71f67ba066d112fefabca4290f74cc3f2506350260479a19f6",
+        "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf",
         "ce21d487745511e303b8bdcd9e8703c2e8146514547e9ee8b8a852df19056c90",
         "d3fd8a8316eb1f63d6e737ef99f8cf7e3a2946cf80acb8df6c3d8bd16911bce4",
         "d86af6dcfaffd7248056130157a084fcdc8c5dd080e2a8afe9b9179bb795a5b9",

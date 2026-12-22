@@ -98,7 +98,12 @@ enum AgentWebDiagnostics {
         do { pair = parse(try remote(script)) }
         catch { pair = (.init(code: "ssh-unavailable"), .init(code: "ssh-unavailable")) }
         group.wait()
-        return AgentWebStatus(url: url.absoluteString, loopback: pair.0, lan: pair.1, computer: computer.value)
+        // The first host request can time out while both device-side checks
+        // succeed. Retry that read once and only trust the host's own response.
+        let first = computer.value
+        let retry = first.code == "timeout" && pair.0.available && pair.1.available && !Task.isCancelled
+        let observed = retry ? http(url) : first
+        return AgentWebStatus(url: url.absoluteString, loopback: pair.0, lan: pair.1, computer: observed)
     }
 }
 

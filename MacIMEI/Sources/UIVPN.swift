@@ -65,10 +65,20 @@ extension ContentView {
                 Button(L10n.text("Обновить состояние VPN"), action: model.refreshVPN).buttonStyle(StudioButtonStyle()).disabled(!model.canManage)
             }
             if let check = model.vpnInspection {
-                Text(L10n.text(check.helperReady ? "Менеджер VPN установлен" : check.status.installed ? "Компоненты VPN требуют обновления" : "Компоненты VPN не установлены"))
+                Text(L10n.text(check.helperReady ? "Менеджер VPN установлен" : check.usesCableController ? "Контроллер VPN требует проверки" : check.status.installed ? "Компоненты VPN требуют обновления" : "Компоненты VPN не установлены"))
+                if check.status.installed && !check.status.version.isEmpty {
+                    Text("VPN " + check.status.version + " · " + L10n.text(check.status.coreRunning ? "Ядро VPN запущено" : "Ядро VPN остановлено"))
+                    if check.status.configured && !check.status.networkOk {
+                        Text(L10n.text("Проверьте конфигурацию сети VPN")).foregroundStyle(StudioStyle.warning)
+                    }
+                }
+                if let cable = check.cable {
+                    Label(L10n.text("Сеть по USB") + " · " + L10n.text(cable.rawValue), systemImage: "cable.connector")
+                        .foregroundStyle(cable == .main || cable == .guest ? StudioStyle.secondary : StudioStyle.warning)
+                }
                 if !check.missingCapabilities.isEmpty { Text(L10n.text("В прошивке отсутствуют необходимые компоненты: ") + check.missingCapabilities.joined(separator: ", ")).foregroundStyle(StudioStyle.warning) }
             }
-            if model.vpnInspection?.helperReady != true {
+            if model.vpnInspection?.canInstallController == true {
                 Button(L10n.text("Установить / обновить компоненты VPN"), action: model.installVPN)
                     .buttonStyle(StudioButtonStyle(prominent: true)).disabled(!model.canManage)
             }

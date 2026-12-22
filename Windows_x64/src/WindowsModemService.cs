@@ -114,8 +114,16 @@ public sealed partial class WindowsModemService : IModemService
                 "Система", item.Created, item.Path, item.Bytes));
         return Task.FromResult<IReadOnlyList<BackupInfo>>(list.OrderByDescending(x => x.CreatedAt).ToArray());
     }
-    public Task<IReadOnlyList<ModemAppInfo>> ListApplicationsAsync(CancellationToken cancellationToken = default)
-        => ListApplicationsCoreAsync(cancellationToken);
+    public async Task<IReadOnlyList<ModemAppInfo>> ListApplicationsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await _operation.WaitAsync(0, cancellationToken)) throw new InvalidOperationException("Другая операция уже выполняется.");
+        try
+        {
+            await VerifySelectedSshAsync(cancellationToken);
+            return await ListApplicationsCoreAsync(cancellationToken);
+        }
+        finally { _operation.Release(); }
+    }
 
     private static LauncherPages ParseLauncherPages(string value)
     {
@@ -135,16 +143,61 @@ public sealed partial class WindowsModemService : IModemService
     internal static bool CanRunWithoutConnection(ModemOperation operation) => operation is
         ModemOperation.VerifyDeviceBackup or ModemOperation.VerifySystemBackup or ModemOperation.ExportDiagnostics;
 
+    internal static bool UsesSavedSsh(ModemOperation operation) => !CanRunWithoutConnection(operation) && operation is not (
+        ModemOperation.DiscoverConnections or ModemOperation.Connect or ModemOperation.PrepareSsh or
+        ModemOperation.EnableDiagnosticAdb or ModemOperation.VerifyBackupKey or ModemOperation.CancelComponentCleanup);
+
+    internal static bool IsInspection(ModemOperation operation) => operation is
+        ModemOperation.RefreshDevice or ModemOperation.RefreshMemory or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization or
+        ModemOperation.RefreshLauncher or ModemOperation.ReadImei or ModemOperation.RefreshTtl or
+        ModemOperation.RefreshVpn or ModemOperation.RefreshVpnWifi or ModemOperation.LoadVpnIkev2 or
+        ModemOperation.RefreshApplications or ModemOperation.RefreshOpkg or ModemOperation.LoadOpkgFeeds or
+        ModemOperation.RefreshAccess or ModemOperation.CollectFirmwareAdaptation or
+        ModemOperation.RefreshDiagnostics or ModemOperation.RefreshAdbState;
+
+    private void DisconnectSsh(string reason)
+    {
+        _ssh = null;
+        _sshRead = null;
+        _connectionProof = null;
+        _imei = null;
+        _features = null;
+        _opkgFeedsGeneration = null;
+        _snapshot = new DeviceSnapshot(false, reason, IpAddress: _host);
+    }
+
+    private async Task<SshReadProof> VerifySessionAsync(IRemoteShell shell, SshReadProof expected, CancellationToken ct)
+    {
+        var current = await SshReadProof.ReadSessionAsync(shell, ct);
+        try { expected.Verify(current); }
+        catch (InvalidDataException error)
+        {
+            DisconnectSsh(error.Message);
+            throw;
+        }
+        return current;
+    }
+
+    private async Task VerifySelectedSshAsync(CancellationToken ct)
+    {
+        if (_connectionProof is { } selected && (_sshRead ?? _ssh) is { } shell)
+            await VerifySessionAsync(shell, selected, ct);
+    }
+
     private async Task CheckDeviceOperationAsync(ModemOperation operation, CancellationToken cancellationToken)
     {
         if ((File.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName)) || Directory.Exists(Path.Combine(_storage,OnboardingEngine.ReplacementPendingName))) &&
-            operation is not (ModemOperation.PrepareSsh or ModemOperation.InstallAgent or ModemOperation.Connect or ModemOperation.DiscoverConnections or
-                ModemOperation.RefreshDevice or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization or ModemOperation.RefreshLauncher or
-                ModemOperation.ReadImei or ModemOperation.RefreshTtl or ModemOperation.RefreshVpn or ModemOperation.RefreshVpnWifi or ModemOperation.LoadVpnIkev2 or
-                ModemOperation.RefreshApplications or ModemOperation.RefreshOpkg or ModemOperation.LoadOpkgFeeds or ModemOperation.RefreshAccess or
-                ModemOperation.CollectFirmwareAdaptation or
-                ModemOperation.RefreshDiagnostics or ModemOperation.VerifyBackupKey or ModemOperation.RefreshAdbState))
+            !IsInspection(operation) && operation is not (ModemOperation.PrepareSsh or ModemOperation.InstallAgent or
+                ModemOperation.Connect or ModemOperation.DiscoverConnections or ModemOperation.VerifyBackupKey))
             throw new InvalidOperationException("Сначала продолжите подготовку модема или установку агента.");
+        // Bind the new operation to the session selected in the UI before any
+        // manager runs, including reconciliation of a pending ADB operation.
+        if (UsesSavedSsh(operation) && operation != ModemOperation.CollectFirmwareAdaptation)
+        {
+            if (_snapshot.IsRoot == false && !IsInspection(operation))
+                throw new InvalidOperationException("Для изменения настроек нужны права root.");
+            if (operation is not (ModemOperation.RefreshDevice or ModemOperation.RefreshMemory)) await VerifySelectedSshAsync(cancellationToken);
+        }
         if (HasAdbTogglePending && operation is not
             (ModemOperation.RefreshAdbState or ModemOperation.Connect or ModemOperation.DiscoverConnections or ModemOperation.CollectFirmwareAdaptation or ModemOperation.VerifyBackupKey))
         {
@@ -187,7 +240,7 @@ public sealed partial class WindowsModemService : IModemService
                     break;
                 }
                 case ModemOperation.ExportDiagnostics:
-                    result = await ExportLocalDiagnosticsAsync(cancellationToken); break;
+                    result = await ExportLocalDiagnosticsAsync(Param(p, "local_only") == "true", cancellationToken); break;
                 case ModemOperation.DiscoverConnections: result = await DiscoverAsync(p,cancellationToken); break;
                 case ModemOperation.Connect: result = await ConnectAsync(p,cancellationToken); break;
                 case ModemOperation.VerifyBackupKey: result = await VerifyBackupKeyAsync(p,cancellationToken); break;
@@ -212,6 +265,7 @@ public sealed partial class WindowsModemService : IModemService
                 case ModemOperation.RefreshAdbState: result = await RefreshAdbStateAsync(cancellationToken); break;
                 case ModemOperation.SetAdbEnabled: result = await SetAdbEnabledAsync(p,cancellationToken); break;
                 case ModemOperation.RefreshDevice: result = await RefreshDeviceAsync(cancellationToken); break;
+                case ModemOperation.RefreshMemory: result = await RefreshMemoryAsync(cancellationToken); break;
                 case ModemOperation.ReadImei:
                     RequireSsh();
                     var state = await _imei!.ReadImeiAsync(cancellationToken);
@@ -431,54 +485,85 @@ public sealed partial class WindowsModemService : IModemService
 
     private async Task<string> ConnectAsync(IReadOnlyDictionary<string,string>? values,CancellationToken ct)
     {
+        DisconnectSsh("SSH не подключён; проверьте доступ или выполните предварительную подготовку.");
         var host = Param(values,"host",_host);
-        if (!System.Net.IPAddress.TryParse(host,out var address) || address.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("Введите IPv4-адрес модема.");
+        if (!System.Net.IPAddress.TryParse(host,out var address) || address.AddressFamily != AddressFamily.InterNetwork ||
+            address.ToString() != host) throw new ArgumentException("Введите IPv4-адрес модема.");
         _host = host;
         if (!string.IsNullOrWhiteSpace(Param(values,"key_path"))) _keyPath = Param(values,"key_path");
         if (!string.IsNullOrWhiteSpace(Param(values,"known_hosts_path"))) _knownHostsPath = Param(values,"known_hosts_path");
         UpdateFirmwarePolicy(values);
-        // The application's working channel is SSH. USB ADB remains available
-        // independently for preparing SSH access.
-        _ssh = null; _sshRead = null; _connectionProof = null; _imei = null; _features = null;
-        _snapshot = new DeviceSnapshot(false, "SSH не подключён; проверьте доступ или выполните предварительную подготовку.", IpAddress: host);
+        _snapshot = _snapshot with { IpAddress = host };
         var transport = new SshTransport(host,_port,KeyPath,KnownHostsPath);
         IRemoteShell ssh = SshFactory?.Invoke() ?? transport;
         var imei = new ImeiEngine(ssh,_storage,_resources,_skipFirmwareCheck);
         var identity = await SshReadProof.ReadSessionAsync(ssh,ct);
         identity.Verify(await SshReadProof.ReadSessionAsync(ssh,ct));
         _ssh = transport; _sshRead = ssh; _imei = imei; _features = new DeviceFeatureService(ssh,_resources,_storage,_skipFirmwareCheck);
-        await ReconcileAdbPendingAsync(ct);
+        var settings = Path.Combine(_storage, "connection.json");
+        var temporary = settings + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await ReconcileAdbPendingAsync(ct);
+            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { host, port = _port, key_path = _keyPath, known_hosts_path = _knownHostsPath }), ct);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temporary, settings, overwrite: true);
+        }
+        catch
+        {
+            DisconnectSsh("SSH не подключён; проверьте доступ или выполните предварительную подготовку.");
+            throw;
+        }
+        finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
         _connectionProof = identity;
-        _snapshot = new DeviceSnapshot(true,"Подключено по SSH · доступ подтверждён; функции проверяются отдельно",
-            IpAddress:host,ConnectionMode:"SSH",Serial:identity.Cid);
-        await File.WriteAllTextAsync(Path.Combine(_storage,"connection.json"),JsonSerializer.Serialize(new { host, port = _port, key_path = _keyPath, known_hosts_path = _knownHostsPath }),ct);
+        bool? root = identity.Uid is null ? null : identity.Uid == "0";
+        _snapshot = new DeviceSnapshot(true, root == false ? "SSH без прав root" : "Подключено по SSH · доступ подтверждён; функции проверяются отдельно",
+            IpAddress:host, ConnectionMode:"SSH", Serial:identity.Cid, SessionId:Guid.NewGuid(), IsRoot:root);
         return "SSH подключён. Проверки компонентов выполняются по запросу.";
     }
+    // ubus reports the OS distribution. The modem firmware is a separate
+    // measurement and must not be inferred from release.description.
+    internal static (string? Model, Dictionary<string,string> Details)? ParseBoard(byte[] data)
+    {
+        if (data.Length is 0 or > 32768) return null;
+        static string? Field(JsonElement root, string key) =>
+            root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var item) &&
+            item.ValueKind == JsonValueKind.String && item.GetString()?.Trim() is { Length: > 0 and <= 256 } text &&
+            !text.Any(char.IsControl) ? text : null;
+        try
+        {
+            using var doc = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 8 });
+            var board = doc.RootElement;
+            if (board.ValueKind != JsonValueKind.Object) return null;
+            var model = Field(board, "model");
+            var details = new Dictionary<string, string>();
+            foreach (var (name, key) in new[] { ("Система", "system"), ("Ядро", "kernel"), ("Версия", "version") })
+                if (Field(board, key) is string value) details[name] = value;
+            if (board.TryGetProperty("release", out var release) &&
+                (Field(release, "description") ?? Field(board, "release")) is string os) details["Версия ОС"] = os;
+            return model is null && details.Count == 0 ? null : (model, details);
+        }
+        catch (JsonException) { return null; }
+    }
+
     private async Task<string> RefreshDeviceAsync(CancellationToken ct)
     {
         RequireSsh();
         var shell = _sshRead ?? _ssh!;
-        var proof = await SshReadProof.ReadSessionAsync(shell,ct);
-        _connectionProof?.Verify(proof);
+        var proof = await VerifySessionAsync(shell, _connectionProof ?? throw new InvalidOperationException("Сначала подключитесь по SSH."), ct);
         var info = await shell.RunAsync("ubus call system board",timeout:TimeSpan.FromSeconds(20),ct:ct);
-        if (!info.Success)
+        if (!info.Success || ParseBoard(info.Stdout) is not { } board)
         {
             var basic=await shell.RunAsync("uname -s; uname -r; uname -m",timeout:TimeSpan.FromSeconds(15),ct:ct);
             if(!basic.Success||basic.Stdout.Length>4096)throw new IOException("Не удалось прочитать сведения о модеме.");
             var fields=AdbShellOutput.NormalizeText(new UTF8Encoding(false,true).GetString(basic.Stdout)).TrimEnd('\n').Split('\n');
             if(fields.Length!=3||fields.Any(x=>x.Length==0||x.Length>256||x.Any(char.IsControl)))throw new InvalidDataException("Некорректные сведения системы.");
-            proof.Verify(await SshReadProof.ReadSessionAsync(shell,ct));
+            await VerifySessionAsync(shell, proof, ct);
             _snapshot=_snapshot with {Model=null,Firmware=null,Details=new Dictionary<string,string>{{"Система",fields[0]},{"Ядро",fields[1]},{"Архитектура",fields[2]}}};
             return "Сведения о модеме обновлены.";
         }
-        using var doc = JsonDocument.Parse(info.Stdout);
-        var root = doc.RootElement;
-        string? property(string name) => root.TryGetProperty(name,out var value) ? value.ToString() : null;
-        string? release = root.TryGetProperty("release",out var r) && r.ValueKind == JsonValueKind.Object &&
-            r.TryGetProperty("description",out var d) ? d.GetString() : property("release");
-        proof.Verify(await SshReadProof.ReadSessionAsync(shell,ct));
-        _snapshot = _snapshot with { Model = property("model"), Firmware = release,
-            Details = new Dictionary<string,string> { ["Система"] = property("system") ?? "", ["Ядро"] = property("kernel") ?? "", ["Версия"] = property("version") ?? "" } };
+        await VerifySessionAsync(shell, proof, ct);
+        _snapshot = _snapshot with { Model = board.Model, Firmware = null, Details = board.Details };
         return "Сведения о модеме обновлены.";
     }
 
@@ -494,7 +579,7 @@ public sealed partial class WindowsModemService : IModemService
             status.HelperReady,
             status.Configured, status.Enabled,
             status.CoreRunning, status.Ssid, status.Profiles.Select(profile => profile.Name).ToArray(), active,
-            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State);
+            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State, status.CableNetwork, status.UsesCableController, status.NetworkOk);
     }
     private async Task<IReadOnlyList<ModemAppInfo>> ListApplicationsCoreAsync(CancellationToken ct)
     {
@@ -504,7 +589,15 @@ public sealed partial class WindowsModemService : IModemService
     private partial Task<IReadOnlyList<ModemAppInfo>> ListApplicationsExtendedAsync(CancellationToken ct);
     private partial Task<string> RunExtendedAsync(OperationRequest request,CancellationToken ct);
     private partial Task<string> PrepareSshAsync(IReadOnlyDictionary<string,string>? parameters,CancellationToken ct);
-    public Task<ITerminalSession> OpenTerminalAsync(CancellationToken cancellationToken = default)
-        => OpenTerminalCoreAsync(cancellationToken);
+    public async Task<ITerminalSession> OpenTerminalAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await _operation.WaitAsync(0, cancellationToken)) throw new InvalidOperationException("Другая операция уже выполняется.");
+        try
+        {
+            await VerifySelectedSshAsync(cancellationToken);
+            return await OpenTerminalCoreAsync(cancellationToken);
+        }
+        finally { _operation.Release(); }
+    }
     private partial Task<ITerminalSession> OpenTerminalCoreAsync(CancellationToken ct);
 }

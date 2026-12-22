@@ -103,7 +103,7 @@ private final class Fixture {
             }
         }
         test("modem partitions accept measured B31 B28 B04 and refuse unknown before transfer") {
-            for hash in DeviceBackups.supportedModemFirmwareHashes {
+            for hash in HardwareCatalog.storageImages {
                 let f = try Fixture(); f.remote.firmwareHash = hash
                 let item = try f.create(.modem)
                 try check(item.bytes == 20 * 1024 * 1024 && item.identity.firmwareHash == hash, "Wrong measured modem copy")

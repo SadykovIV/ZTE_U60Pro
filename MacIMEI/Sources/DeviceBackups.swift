@@ -20,7 +20,7 @@ enum DeviceBackupKind: String, Codable, CaseIterable, Identifiable, Sendable {
         "Копия работающего устройства: согласованность всех файлов в один момент не гарантируется. Содержит конфиденциальные данные; хранится без шифрования, с доступом только владельцу. Автоматическое восстановление этих копий не предусмотрено."
     }
     var fileNames: [String] {
-        switch self { case .modem: return ["modemst1.bin", "modemst2.bin", "fsg.bin", "persist.bin"]; case .userData: return ["user-data.tar"]; case .configuration: return ["configuration.tar"] }
+        switch self { case .modem: return StorageHardwareAdapter.files; case .userData: return ["user-data.tar"]; case .configuration: return ["configuration.tar"] }
     }
     var exclusions: [String] {
         self == .userData ? ["data/local/tmp", "data/zte-imei-studio/installations", "data/zte-imei-studio/stage-*", "data/cache", "data/log", "data/logs", "data/open-u60-agent-backups", "data/zte-imei-admin/backups", "data/zte-imei-ttl/backup", "data/zte-imei-screen-ru/backup", "data/.open-u60-switch.*"] : []
@@ -172,8 +172,8 @@ final class SSHBackupStreamTransport: BackupStreamTransport {
 final class DeviceBackups {
     static let reserveBytes: Int64 = 64 * 1024 * 1024
     static let maximumBytes: Int64 = 16 * 1024 * 1024 * 1024
-    static let partitionBytes: [String: Int64] = ["modemst1.bin": 4_194_304, "modemst2.bin": 4_194_304, "fsg.bin": 4_194_304, "persist.bin": 8_388_608]
-    static let partitionSources = ["modemst1.bin": "/dev/mmcblk0p8", "modemst2.bin": "/dev/mmcblk0p9", "fsg.bin": "/dev/mmcblk0p10", "persist.bin": "/dev/mmcblk0p56"]
+    static let partitionBytes = StorageHardwareAdapter.sizes
+    static let partitionSources = StorageHardwareAdapter.sources
     // Updated from the reviewed read-only producer resource.
     static let readerHash = "49b79f42304a6eb4303e0e3d1e5ee0e70205df63ee02ba819682afec209f44bb"
     let engine: ModemEngine
@@ -184,15 +184,8 @@ final class DeviceBackups {
     }
     static func rootURL(_ root: URL) -> URL { root.appendingPathComponent("DeviceBackups", isDirectory: true) }
     static func checkCancelled(_ cancelled: @Sendable () -> Bool) throws { try require(!cancelled(), "Создание резервной копии отменено") }
-    // These images share the measured modemst1/2, fsg and persist geometry.
-    // Copy-only configuration and user-data archives do not depend on this list.
-    static let supportedModemFirmwareHashes: Set<String> = [
-        ModemEngine.firmwareHash,
-        "5a4489882538b5ab1d3e0049371f1b620d28d262a429923299b4f2626d40d478",
-        "c57e063d390983229dfc53aa87380b3d4655ee8daa1c748e1a032ac90cd0df81"
-    ]
     static func supportsIdentity(_ identity: Identity, kind: DeviceBackupKind) -> Bool {
-        kind == .modem ? supportedModemFirmwareHashes.contains(identity.firmwareHash) : (validHash(identity.firmwareHash) || identity.firmwareHash == "absent")
+        kind == .modem ? StorageHardwareAdapter.supportsImage(identity.firmwareHash) : (validHash(identity.firmwareHash) || identity.firmwareHash == "absent")
     }
     static func validHash(_ text: String) -> Bool { text.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
     static func metadata(_ url: URL) throws -> stat {

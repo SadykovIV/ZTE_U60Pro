@@ -173,8 +173,18 @@ private final class MockTTL: RemoteTransport {
                 try check(mock.commands.isEmpty, "Invalid value reached remote shell")
             }
         }
-        test("unrelated IMEI and preparation journals do not block TTL status or apply") {
-            for name in ["pending.json", "setup-pending.json"] {
+        test("pending IMEI permits status but blocks TTL writes before the remote lock") {
+            let mock = MockTTL(); mock.installed = true; let value = try manager(mock)
+            let journal = value.engine.root.appendingPathComponent("pending.json")
+            try savePrivate(Data("preserved".utf8), journal)
+            _ = try perform(value)
+            try rejects("IMEI") { _ = try perform(value, TTLConfiguration(outbound: 64, inboundIncrement: 1)) }
+            try check(mock.invocations == [["status", mock.cid]] && !mock.locked, "Pending operation allowed a TTL write")
+            try check(Data(contentsOf: journal) == Data("preserved".utf8), "Recovery journal changed")
+        }
+        test("preparation journal does not block TTL status or apply") {
+            let name = "setup-pending.json"
+            do {
                 let mock = MockTTL(); mock.installed = true; let value = try manager(mock)
                 try savePrivate(Data("preserved".utf8), value.engine.root.appendingPathComponent(name))
                 _ = try perform(value)

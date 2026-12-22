@@ -48,7 +48,7 @@ export function deriveAlerts(data: HomeData | null, t = translate): Alert[] {
   }
   if (data.charge_control_error) alerts.push({ level: 'error', message: t('Charge control error'), details: data.charge_control_error })
 
-  if (battery) {
+  if (battery && !data.sources?.battery?.stale) {
     const temp = battery.temperature_c
     if (temp != null && temp >= 50) {
       alerts.push({ level: 'error', message: t('Battery temperature critically high ({temperature}°C)', { temperature: formatNumber(temp, { maximumFractionDigits: 0 }) }) })
@@ -64,7 +64,7 @@ export function deriveAlerts(data: HomeData | null, t = translate): Alert[] {
     }
   }
 
-  if (thermal?.cpu_temp_c != null) {
+  if (thermal?.cpu_temp_c != null && !data.sources?.thermal?.stale) {
     if (thermal.cpu_temp_c >= 90) {
       alerts.push({ level: 'error', message: t('CPU temperature critically high ({temperature}°C)', { temperature: formatNumber(thermal.cpu_temp_c) }) })
     } else if (thermal.cpu_temp_c >= 75) {

@@ -25,6 +25,7 @@ def update_agent_helper_pin(source,helper):
  return re.sub(pin_pattern,lambda _:f'const HELPER_SHA: &str = "{helper}";',source)
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--modem-only',action='store_true');ap.add_argument('--tests',action='store_true');args=ap.parse_args()
+ run([sys.executable,ROOT/'tools/generate_hardware_catalog.py','--check',*(['--agent-only'] if not (ROOT/'Windows_x64/src/Core/AgentPackage.cs').is_file() else [])])
  run([sys.executable,ROOT/'tools/check_cleanup_compatibility.py','--source-only'])
  if args.tests:
   run([sys.executable,ROOT/'tools/test_build_pins.py'])

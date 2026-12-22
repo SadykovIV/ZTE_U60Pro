@@ -64,7 +64,7 @@ extension ContentView {
             case .vpn: launcherVPNPage
             case .esim: EsimLauncherCard(model: model)
             }
-            StudioNote(symbol: "hand.draw", text: "Показатели прокручиваются вверх и вниз. Горизонтальный свайп переключает страницы лаунчера. Поддерживаются экранные интерфейсы CN B31 и FLY B28 (B13), включая русификацию. Для других сборок нужна проверка совместимости.")
+            StudioNote(symbol: "hand.draw", text: L10n.text("Прокручивайте показатели по вертикали. Смахивайте в сторону для смены страницы. Перед установкой программа проверит совместимость экранного интерфейса модема.", "Scroll vertically through readings and swipe sideways to change pages. The app checks the modem’s display interface before installation."))
         }
     }
 
@@ -78,7 +78,7 @@ extension ContentView {
                             .font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let check = model.vpnInspection {
-                            launcherVPNStatusRow("Компоненты VPN", check.helperReady && check.agentReady && check.dashboardReady ? "Готовы" : "Требуется установка или обновление")
+                            launcherVPNStatusRow("Компоненты VPN", check.helperReady ? "Готовы" : check.usesCableController ? "Требуется проверка" : "Требуется установка или обновление")
                             launcherVPNStatusRow("Wi-Fi с VPN", check.status.enabled ? "Включён" : "Выключен")
                             launcherVPNStatusRow("Профили", String(check.status.profiles.count))
                             if let active = check.status.profiles.first(where: \.active) {
@@ -95,7 +95,7 @@ extension ContentView {
                         }
                         Button(L10n.text("Обновить состояние VPN"), action: model.refreshVPN)
                             .buttonStyle(StudioButtonStyle()).disabled(!model.canManage)
-                        if model.vpnInspection == nil || model.vpnInspection?.helperReady != true || model.vpnInspection?.agentReady != true || model.vpnInspection?.dashboardReady != true || model.vpnInspection?.launcherReady != true {
+                        if model.vpnInspection?.canInstallController == true {
                             Button(L10n.text(model.vpnInspection?.status.installed == true ? "Обновить компоненты VPN" : "Установить компоненты VPN"), action: model.installVPN)
                                 .buttonStyle(StudioButtonStyle()).disabled(!model.canManage || model.vpnInspection?.missingCapabilities.isEmpty == false)
                         }
@@ -108,7 +108,7 @@ extension ContentView {
                             address.scheme = "http"; address.host = model.host; address.port = 8080
                             if let url = address.url { NSWorkspace.shared.open(url) }
                         }.buttonStyle(StudioButtonStyle(prominent: true))
-                            .disabled(!model.connected || model.vpnInspection?.dashboardReady != true)
+                            .disabled(!model.connected || model.busy)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     VStack(spacing: 13) {
                         Text(L10n.text("ПРЕДПРОСМОТР ЭКРАНА"))

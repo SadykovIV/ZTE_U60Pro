@@ -28,6 +28,7 @@ export default function VpnTab() {
   const [editing, setEditing] = useState('')
   const [editedName, setEditedName] = useState('')
   const [error, setError] = useState('')
+  const [statusError, setStatusError] = useState('')
   const [subscriptionUpdates, setSubscriptionUpdates] = useState<SubscriptionUpdate[]>([])
   const [updatingSubscriptions, setUpdatingSubscriptions] = useState(0)
   const [importKind, setImportKind] = useState<'standard' | 'ikev2'>('standard')
@@ -41,6 +42,7 @@ export default function VpnTab() {
     setDetails(current => current && ids.has(current.profile.id) ? current : null)
     setIkev2Editing(current => current && ids.has(current.id) ? current : undefined)
     setStatus(value)
+    setStatusError('')
   }
   function showError(e: unknown) {
     const message = e instanceof ApiError && e.code ? vpnErrors[e.code] : undefined
@@ -53,7 +55,11 @@ export default function VpnTab() {
       const value = await req('GET', '/api/vpn/status') as unknown as Status
       if (value.schema_version !== 1 || !Array.isArray(value.profiles)) throw new Error('Invalid status')
       if (ticket === generation.current) { acceptStatus(value) }
-    } catch (e) { if (ticket === generation.current) showError(e) }
+    } catch (e) {
+      if (ticket === generation.current) {
+        setStatusError((e instanceof ApiError && e.code && vpnErrors[e.code]) || 'Could not read VPN status.')
+      }
+    }
   }
   useEffect(() => {
     if (busy) return
@@ -153,6 +159,7 @@ export default function VpnTab() {
         <Button onClick={() => void refresh()} disabled={busy}>{t('Refresh')}</Button>
       </div>
       {error && <p className="mt-3 text-[13px] text-danger" role="alert">{t(error)}</p>}
+      {statusError && <p className="mt-3 text-[13px] text-danger" role="alert">{t(statusError)}</p>}
       {status && !status.installed && <p className="mt-3 text-[13px] text-ink2">{t('In ZTE U60Pro Manager for macOS or Windows, check and update the agent and VPN components. Then import a profile here.')}</p>}
     </Card>
     {status?.installed && <>

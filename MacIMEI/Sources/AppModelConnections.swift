@@ -9,13 +9,21 @@ import AppKit
     var permitsSSHOperations: Bool {
         (connectionMode == .automatic || connectionMode == .ssh) && (activeChannel == nil || activeChannel == .ssh)
     }
+    var nonRootSession: Bool {
+        guard let uid = channelSession?.diagnosticSession?.readProof.uid else { return false }
+        return uid != "0"
+    }
     var connectionLabel: String {
         guard connected else { return "Нет подключения" }
-        if activeChannel == .ssh { return "Подключено · SSH" }
+        if activeChannel == .ssh { return nonRootSession ? L10n.text("SSH · без root", "SSH · non-root") : "Подключено · SSH" }
         return "Нет подключения"
     }
     var connectionCapabilityText: String {
-        connected ? "SSH: сведения, диагностика и управление. Совместимость каждой операции проверяется отдельно."
+        if nonRootSession {
+            return L10n.text("SSH без прав root. Можно читать доступные сведения и проверить возможности модема.",
+                             "SSH without root privileges. Read available information and check modem capabilities.")
+        }
+        return connected ? "SSH: сведения, диагностика и управление. Совместимость каждой операции проверяется отдельно."
             : "Все операции с модемом выполняются через SSH. ADB используется для первоначальной подготовки SSH."
     }
     var isStockWebAvailable: Bool {
@@ -28,7 +36,7 @@ import AppKit
         !host.isEmpty && !webPassword.isEmpty && !channelStatuses.contains { $0.mode == .web && [.invalidPassword, .rateLimited, .identityMismatch, .trustRejected].contains($0.state) }
     }
     var canPrepareModem: Bool {
-        !busy && !terminalActive && !pendingOperation && !systemRestorePending && !diagnosticADBPending && !adbTogglePending && (webBootstrapRequested || isStockWebAvailable || setupPending || hasSSHForPreparation || channelStatuses.contains { $0.mode == .adb && $0.state == .available } || firmwareResearchReport?.transport == "adb")
+        !busy && !terminalActive && !pendingOperation && !systemRestorePending && !diagnosticADBPending && !adbTogglePending && (webBootstrapRequested || isStockWebAvailable || setupPending || hasSSHForPreparation || channelStatuses.contains { $0.mode == .adb && $0.state == .available })
     }
     var canCancelComponentCleanup: Bool {
         componentCleanupPending && componentCleanupCanCancel && !busy && !terminalActive && !pendingOperation && !systemRestorePending && !diagnosticADBPending && !adbTogglePending
@@ -38,17 +46,22 @@ import AppKit
     }
     var preparationUnavailableReason: String? {
         if canPrepareModem { return nil }
+        if terminalActive { return L10n.text("Закройте терминал, чтобы начать подготовку.", "Close the terminal before preparing the modem.") }
+        if busy { return L10n.text("Дождитесь завершения операции.", "Wait for the current operation to finish.") }
+        if pendingOperation || systemRestorePending || adbTogglePending || diagnosticADBPending {
+            return L10n.text("Сначала завершите прерванную операцию.", "Finish the interrupted operation first.")
+        }
         if channelStatuses.first(where: { $0.mode == .web })?.state == .invalidPassword { return "Неверный пароль штатного Web. Исправьте параметры первоначальной подготовки." }
         if channelStatuses.first(where: { $0.mode == .web })?.state == .rateLimited { return "Штатный Web временно заблокировал вход. Дождитесь окончания блокировки." }
         return "Для подготовки SSH нужен работающий root USB ADB или параметры поддерживаемого включения ADB через штатный Web."
     }
     var canChangeADB: Bool {
         guard !busy, !terminalActive, !pendingOperation, !systemRestorePending, !setupPending else { return false }
-        if connected && activeChannel == .ssh { return adbControlStatus?.enabled != nil && adbControlStatus?.supportsChange == true && !diagnosticADBPending && !adbTogglePending }
+        if connected && activeChannel == .ssh { return !nonRootSession && adbControlStatus?.enabled != nil && adbControlStatus?.supportsChange == true && !diagnosticADBPending && !adbTogglePending }
         return canEnableDiagnosticADB
     }
     var canDisableADB: Bool {
-        connected && activeChannel == .ssh && !busy && !terminalActive && !pendingOperation &&
+        connected && !nonRootSession && activeChannel == .ssh && !busy && !terminalActive && !pendingOperation &&
             !systemRestorePending && !setupPending && !diagnosticADBPending && !adbTogglePending
     }
     func openModemBrowser(port: Int?) {
@@ -172,6 +185,11 @@ import AppKit
         markConnectionUnavailable("")
         channelStatuses = []; connectionsChecked = false; preparationError = ""; diagnosticADBMessage = ""
         clearDisplayLayout()
+        customAgent = nil
+        sshUsername = ""; sshPassword = ""; sshPasswordConfirmation = ""
+        ssclashPassword = ""; ssclashPasswordConfirmation = ""
+        imei1 = ""; imei2 = ""; imeiCheckResult = ""
+        systemAllowLiveCapture = false
         if clearIdentity { connectedIdentity = nil; connectedReadCID = nil; connectedWebIdentity = nil; connectedIMEI = nil }
     }
     func mergeChannelStatuses(_ statuses: [ConnectionChannelStatus]) {
@@ -572,7 +590,7 @@ import AppKit
                 connectedIdentity = result.identity; connectedWebIdentity = nil
                 if let state = result.state { connectedIMEI = state.imeis[0] }
                 prepared = true
-                append("Подготовка завершена. Подключаюсь по SSH и обновляю все разделы…", progress: 1)
+                append(L10n.text("Подготовка завершена. Подключаюсь по SSH…", "Preparation complete. Connecting over SSH…"), progress: 1)
                 if let warning = result.adbWarning { preparationError = warning; append(warning) }
             } catch {
                 if let saved = try? readJSON(Connection.self, storage.appendingPathComponent("connection.json")), saved.host == config.host {
@@ -580,7 +598,6 @@ import AppKit
                 }
                 preparationError = error.localizedDescription; append("Подготовка: " + error.localizedDescription)
             }
-            firmwareResearchReport = try? FirmwareResearchArchive.latest(root: storage)
             busy = false; refreshBackups(); refreshActivity(); operationTask = nil
             if prepared { connectPreferredChannel() }
         }

@@ -10,7 +10,6 @@ public sealed partial class WindowsModemService
     {
         RequireSsh();
         var inventory = await _features!.GetApplicationsAsync(ct);
-        _snapshot = _snapshot with { Storage = $"/data: {inventory.DataFreeKiB / 1024} МиБ свободно" };
         var applications = inventory.Catalog.Select(app => new ModemAppInfo(
             app.Id, app.Name, app.Version, app.Installed, app.Description)).ToList();
         try

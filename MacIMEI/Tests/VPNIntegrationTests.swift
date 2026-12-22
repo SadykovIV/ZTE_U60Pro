@@ -83,6 +83,12 @@ private final class IntegrationRemote: RemoteTransport {
             do { try run(remote) } catch { if error.localizedDescription.hasPrefix("TEST:") { throw error }; return }
             throw IMEIError.message("TEST: Expected refusal")
         }
+        for layout in [true, false] {
+            let newer = IntegrationRemote()
+            newer.present = true; newer.ready = layout; newer.helperHash = VPNSettingsManager.cableHelperHash
+            try reject(newer)
+            try check(!newer.performed && newer.uploaded.isEmpty, "Attempted downgrade of the cable controller")
+        }
         func isolated(_ remote: IntegrationRemote) throws {
             try check(!remote.commands.contains { $0.contains("/data/zte-agent") || $0.contains("/data/zte-launcher") || $0.contains("/data/zte-dashboard") }, "VPN installation accessed an optional component")
             try check(remote.uploaded.keys.allSatisfy { !["zte-agent","launcher.so","dashboard.tar.gz","update-agent.sh","install-launcher.sh"].contains(URL(fileURLWithPath:$0).lastPathComponent) }, "VPN uploaded optional components")
@@ -171,6 +177,6 @@ private final class IntegrationRemote: RemoteTransport {
         try check(!changed.performed,"Device changed before installation but writes continued")
         let changedAfter=IntegrationRemote();changedAfter.switched=true;try reject(changedAfter)
         try check(changedAfter.performed,"Final identity fixture did not exercise post-install check")
-        print("PASS 33 independent VPN install scenarios including B31, B28, B04 absent/image and 1.24.20/1.24.22 upgrade: absent optional components, fresh install, repair, repeat with core integrity, damaged core, malformed integrity, status-only reads, failures, transport loss and identity changes; fake SSH only")
+        print("PASS 35 independent VPN install scenarios including B31, B28, B04 absent/image and 1.24.20/1.24.22 upgrade: absent optional components, fresh install, repair, repeat with core integrity, damaged core, malformed integrity, status-only reads, failures, transport loss and identity changes; fake SSH only")
     }
 }

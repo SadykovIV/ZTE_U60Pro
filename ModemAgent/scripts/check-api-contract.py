@@ -22,8 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER_RS = ROOT / "agent/src/server.rs"
-API_TS = ROOT / "web-app/src/data/api.ts"
-CLIENT_TS = ROOT / "web-app/src/data/client.ts"
+WEB_SRC = ROOT / "web-app/src"
+# Session liveness is queried by AgentAccessClient, independently of the SPA.
+NATIVE_READS = {"/api/health"}
 MOCK_PY = ROOT / "web-app/tools/mock_agent.py"
 
 # The mock answers any unlisted PUT/DELETE/POST with `{"ok": true, "data": {}}`,
@@ -47,11 +48,18 @@ def read(path: Path) -> str:
 
 def agent_routes() -> set[tuple[str, str]]:
     """(method, path) pairs from the route table."""
-    return set(ROUTE_RE.findall(read(SERVER_RS)))
+    server = read(SERVER_RS)
+    routes = set(ROUTE_RE.findall(server))
+    if 'path.starts_with("/api/esim/")' in server:
+        web = read(ROOT / "agent/src/esim/web.rs").split("pub fn route(", 1)[1].split("#[cfg(test)]", 1)[0]
+        routes.update(re.findall(r'Method::(Get|Post) && path [!=]= "(/api/esim/\w+)"', web))
+        routes.update(re.findall(r'Method::(Post) \|\| path != "(/api/esim/\w+)"', web))
+    return routes
 
 
 def dashboard_routes() -> set[str]:
-    return set(PATH_RE.findall(read(API_TS))) | set(PATH_RE.findall(read(CLIENT_TS)))
+    return {path for source in WEB_SRC.rglob("*.ts*") if source.suffix in (".ts", ".tsx")
+            for path in PATH_RE.findall(read(source))}
 
 
 def mock_routes() -> set[str]:
@@ -89,13 +97,13 @@ def main() -> int:
 
     ok = True
     ok &= report(
-        "Dashboard calls endpoints the agent does not serve:",
-        dash - agent,
+        "Clients call endpoints the agent does not serve:",
+        (dash | NATIVE_READS) - agent,
         "these 404 at runtime — add the route or drop the call",
     )
     ok &= report(
         "Agent serves endpoints nothing calls:",
-        agent - dash,
+        agent - dash - NATIVE_READS,
         "dead surface — delete it or wire it into the dashboard",
     )
     ok &= report(

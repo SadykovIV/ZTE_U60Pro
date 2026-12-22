@@ -18,7 +18,7 @@ private final class MockDisplay: RemoteTransport {
     var identityCalls = 0, swappedAt = 0, rebootAt = 0
     var firmware = ModemEngine.firmwareHash, router = ModemEngine.routerHash
     var routerChangedAt = 0, identityReadError = false
-    var ui = ModemDisplayManager.uiHashes.sorted()[0], initHash = ModemDisplayManager.initHashes.sorted()[0]
+    var ui = HardwareCatalog.displayImages.sorted()[0], initHash = HardwareCatalog.displayServices.sorted()[0]
     var root = "0", integrity = "0", enabled = "0", failure = "0", service = "0", startup = "0", running = "0", transaction = "0"
     var malformed = false, badUpload = false, installerFails = false, falseSuccess = false
     var locked = false, stage = "", cleaned = false, installerCalls = 0
@@ -53,7 +53,7 @@ private final class MockDisplay: RemoteTransport {
             let observedRouter = routerChangedAt > 0 && identityCalls >= routerChangedAt ? String(repeating: "d", count: 64) : router
             return output("\(firmware)  /firmware/image/modem.b16\n\(observedRouter)  /usr/bin/diag-router\n\(cid)\n\(boot)\n")
         }
-        if command == ModemDisplayManager.probeCommand {
+        if command == DisplayHardwareAdapter.probeCommand {
             return output("MODEM_DISPLAY uid=0 arch=aarch64 ui=\(ui) init=\(initHash) root=\(root) integrity=\(integrity) enabled=\(enabled) failure=\(failure) service=\(service) startup=\(startup) running=\(running) transaction=\(transaction) installed=\(root == "0" ? "missing" : libraryHash) manifest=\(root == "0" ? "missing" : manifestHash)\(malformed ? " root=0" : "")\n")
         }
         if command == ModemDisplayManager.layoutReadCommand {
@@ -380,12 +380,20 @@ private final class MockDisplay: RemoteTransport {
             let mock = MockDisplay(hashes: hashes); mock.falseSuccess = true
             try rejects("не подтвердил ожидаемое") { _ = try install(make(mock)) }
         }
-        test("active operation lock is required but unrelated IMEI and setup journals are preserved") {
+        test("launcher requires a lock, blocks unfinished IMEI work and preserves both journals") {
             let mock = MockDisplay(hashes: hashes), value = try make(mock)
             try rejects("общей блокировки") { _ = try value.install() }
             for name in ["pending.json", "setup-pending.json"] { try savePrivate(Data("preserved".utf8), value.engine.root.appendingPathComponent(name)) }
-            try check(install(value).state == .ready, "Unrelated journals blocked launcher")
+            try rejects("незавершённую операцию IMEI") { _ = try install(value) }
+            try check(!mock.locked && mock.inputs.isEmpty && mock.installerCalls == 0, "Launcher wrote during recovery")
             for name in ["pending.json", "setup-pending.json"] { try check(Data(contentsOf:value.engine.root.appendingPathComponent(name)) == Data("preserved".utf8),"Launcher modified journal") }
+        }
+        test("unrelated setup journal alone remains untouched") {
+            let mock = MockDisplay(hashes: hashes), value = try make(mock)
+            let url = value.engine.root.appendingPathComponent("setup-pending.json")
+            try savePrivate(Data("preserved".utf8), url)
+            try check(install(value).state == .ready, "Setup journal blocked launcher")
+            try check(Data(contentsOf: url) == Data("preserved".utf8), "Launcher modified setup journal")
         }
         test("layout default contains twelve IDs with exactly the original first six enabled") {
             let value = ModemDisplayLayout.defaultLayout

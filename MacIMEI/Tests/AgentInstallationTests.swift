@@ -14,6 +14,9 @@ private func reject(_ block: () throws -> Void) throws { do { try block() } catc
         try check(BundledAgent.description(for: String(repeating: "0", count: 64)) == "Другая сборка / свой агент", "Unknown agent must remain unknown")
         try check(BundledAgent.supportedUpgradeHashes.contains("c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346"), "Previous public agent upgrade lost")
         try check(BundledAgent.description(for: "c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346").hasPrefix("2.8.0"), "Previous public agent unknown")
+        let previousPublic = "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf"
+        try check(BundledAgent.description(for: previousPublic).hasPrefix("2.12.0") && BundledAgent.supportedUpgradeHashes.contains(previousPublic),
+                  "Installed 2.12.0 remains recognized and eligible for upgrade")
         let priorAgent = "0ab7839ccd1b5930d8dcc74665f1ccfc30d0ad74746f73130760da66343c6659"
         try check(BundledAgent.description(for: priorAgent).hasPrefix("2.9.0-esim.9") && BundledAgent.supportedUpgradeHashes.contains(priorAgent), "Previous .9 agent must remain recognized and upgradeable")
         let original = try Data(contentsOf: bundled)
@@ -37,7 +40,7 @@ private func reject(_ block: () throws -> Void) throws { do { try block() } catc
         try reject { _ = try AgentCandidate.inspect(archive) }
         let valid = try AgentInstallationStatus.parse("AGENT_SHA " + candidate.sha256 + "\nAGENT_RUNNING yes\nAGENT_STARTUP yes\nAGENT_BACKUP " + candidate.sha256)
         try check(valid.running && valid.startupReady && valid.backupHash != nil, "Status incorrect")
-        for text in ["", "AGENT_SHA ../../bad", "AGENT_SHA absent\nAGENT_SHA absent", "AGENT_SHA absent\nAGENT_BACKUP not-a-hash"] { try reject { _ = try AgentInstallationStatus.parse(text) } }
+        for text in ["", "AGENT_SHA ../../bad", "AGENT_SHA absent\nAGENT_SHA absent", "AGENT_SHA absent\nAGENT_BACKUP not-a-hash", "AGENT_SHA absent\nAGENT_PENDING maybe", "AGENT_SHA absent\nAGENT_UNKNOWN no", "AGENT_SHA absent\nextra"] { try reject { _ = try AgentInstallationStatus.parse(text) } }
         let script = try Data(contentsOf: root.appendingPathComponent("Resources/AgentInstallation/manager.sh"))
         try check(digest(script) == AgentInstallationManager.scriptHash, "Installer integrity pin stale")
         print("PASS bundled ARM64 ELF, \(cases) incompatible/corrupt ELF variants, symlink/archive rejection, status parsing and installer integrity")

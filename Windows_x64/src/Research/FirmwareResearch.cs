@@ -18,7 +18,7 @@ public sealed record ResearchObservation(string Id,ResearchText Title,string Pro
 public sealed record ResearchObservationResult(string Id,ResearchText Title,string Probe,string Fact,string Status,string? Value,string SourceStatus,int? ExitCode);
 public sealed record ResearchSpec(int SchemaVersion,int Revision,ResearchProfile[] Profiles,ResearchProbe[] Probes,ResearchFeature[] Features,ResearchObservation[]? Observations=null)
 {
-    public const string ExpectedSpecificationSha256="0b6f68b34d3369b4828b531217a557d321f3077a7c29ed70c8fb25d6d87dbed5";
+    public const string ExpectedSpecificationSha256="ffaa1d3f20621219804b64afb534dae021fbe173fc3ccc91448eeffaa693dab7";
     public string? Sha256 { get; private set; }
     public static readonly JsonSerializerOptions Json=new() { PropertyNameCaseInsensitive=true,PropertyNamingPolicy=JsonNamingPolicy.CamelCase,WriteIndented=true };
     public static ResearchSpec Load(string path)
@@ -36,6 +36,7 @@ public sealed record ResearchSpec(int SchemaVersion,int Revision,ResearchProfile
             if(!Regex.IsMatch(probe.Id,@"^[a-z][a-z0-9-]{0,63}$") || probe.MaxBytes is <1024 or >262144 || probe.TimeoutSeconds is <1 or >60 || probe.Command.Length is <1 or >65536 || probe.Command.Contains('\0'))
                 throw new InvalidDataException("Invalid probe or capture limits.");
         if(Observations is { } observations && (observations.Length>512 || observations.Select(x=>x.Id).Distinct().Count()!=observations.Length || observations.Any(x=>!Probes.Any(p=>p.Id==x.Probe) || !Regex.IsMatch(x.Fact,@"^[a-z0-9_]{1,64}$")))) throw new InvalidDataException("Invalid observation specification.");
+        if(Features.Select(f=>f.Id).Distinct().Count()!=Features.Length)throw new InvalidDataException("Duplicate research feature.");
         if(Profiles.Select(p=>p.Id).Distinct().Count()!=Profiles.Length)throw new InvalidDataException("Duplicate research profile.");
         foreach(var profile in Profiles)
             if(profile.FirmwareSHA256 is null && profile.IdentityRequirements is not {Length:>0} ||
@@ -138,17 +139,16 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
         }
         catch(SshTrustException error) { _outcome="trust_rejected";AddIssue("ssh-trust-rejected",error.Message); }
         catch(OperationCanceledException) { _outcome="cancelled"; }
-        catch(Exception error) { _outcome="partial";AddIssue("collection-error",error.GetType().Name+": "+error.Message); }
+        catch(Exception error) { _outcome="collection_error";AddIssue("collection-error",error.GetType().Name+": "+error.Message); }
         foreach(var probe in spec.Probes.Where(p=>!_results.Any(r=>r.Id==p.Id)))
             _results.Add(new(probe.Id,probe.Title,probe.Category,probe.Command,"skipped",null,"","Not collected: "+_outcome,0,DateTimeOffset.UtcNow,false,NoFacts));
         if(_outcome=="complete" && _results.Any(x=>x.Status!="success"))_outcome="partial";
         if(deadline.IsCancellationRequested && !callerToken.IsCancellationRequested)_outcome="time_limit";
-        var profile=MatchProfile(spec,_results);
-        var features=Evaluate(spec,_results,profile,_outcome);
-        if(strength!="full")features=features.Select(f=>f.State=="prerequisites_met"?f with {State="unknown",Reasons=f.Reasons.Append(new ResearchText("Привязка устройства неполная; нужна свежая проверка перед операцией.","Device binding is incomplete; a fresh check is required before an operation.")).ToArray()}:f).ToArray();
+        var profile=_outcome is "complete" or "partial" ? MatchProfile(spec,_results) : null;
+        var features = CapabilityPolicy.Evaluate(spec, _results, profile, _outcome, strength == "full");
         return new(1,Guid.NewGuid().ToString("N"),started,DateTimeOffset.UtcNow,_outcome,_shell?.Channel??"none",profile,
             typeof(FirmwareResearchEngine).Assembly.GetName().Version?.ToString()??"unknown",spec.Revision,_results.ToArray(),features,
-            ["Read-only prerequisite survey; no operation is executed or certified compatible.","No passwords, private keys, raw NV/EFS, configuration backups or personal traffic are collected.","CID and boot identifiers are hashed on device; incomplete binding permits observations only and never authorizes operations.","No ADB activation, no SSH trust enrollment, no preparation, upload, install, remount or firmware check bypass.","Full restore is not implemented on Windows; only available prerequisites are assessed."],spec.Sha256,mode,strength,Observe(spec,_results));
+            ["Read-only prerequisite survey; no operation is executed or certified compatible.","No passwords, private keys, raw NV/EFS, configuration backups or personal traffic are collected.","CID and boot identifiers are hashed on device; incomplete binding permits observations only and never authorizes operations.","No ADB activation, no SSH trust enrollment, no preparation, upload, install, remount or firmware check bypass.","Full restore is not implemented on Windows; only available prerequisites are assessed."],spec.Sha256,mode,strength,Observe(spec,_results,_outcome is not ("complete" or "partial")));
     }
     private async Task SelectAsync(string mode,string? boundCidHash,CancellationToken ct)
     {
@@ -216,7 +216,7 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
         foreach(var pair in current)initial.TryAdd(pair.Key,pair.Value);
         return true;
     }
-    public static ResearchObservationResult[] Observe(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results)
+    public static ResearchObservationResult[] Observe(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results,bool continuityLost=false)
     {
         var definitions=(spec.Observations??[]).ToList();
         var supported = spec.Probes.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
@@ -229,8 +229,8 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
         return definitions.Select(item=>
         {
             var probe=byId[item.Probe].SingleOrDefault();
-            var value=probe is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0}?probe.Facts.GetValueOrDefault(item.Fact):null;
-            var status=value is null or "unknown" or "not-assessed" or "not-performed" or "conflicting"?"not-assessed":value is "missing" or "absent"?"absent":"known";
+            var value=!continuityLost && probe is {Status:"success",ExitCode:0,Truncated:false,LocalExitCode:null or 0}?probe.Facts.GetValueOrDefault(item.Fact):null;
+            var status=value is null or "" or "unknown" or "not-assessed" or "not-performed" or "conflicting"?"not-assessed":value is "missing" or "absent"?"absent":"known";
             return new ResearchObservationResult(item.Id,item.Title,item.Probe,item.Fact,status,status=="not-assessed"?null:value,probe?.Status??"skipped",probe?.ExitCode);
         }).ToArray();
     }
@@ -269,39 +269,16 @@ public sealed class FirmwareResearchEngine(ResearchSpec spec,IResearchTransportF
     {
         var facts=new Dictionary<string,string>();
         if(value.Status!="success" || value.ExitCode!=0 || value.Truncated || value.LocalExitCode is not (null or 0)) return facts;
-        foreach(Match m in Regex.Matches(AdbShellOutput.NormalizeText(value.Stdout),@"(?m)^FR_FACT ([a-z0-9_]+)=([^\r\n]{0,512})$"))
+        foreach(Match m in Regex.Matches(AdbShellOutput.NormalizeText(value.Stdout),@"(?m)^FR_FACT ([a-z0-9_]{1,80})=([ -~]{0,512})$"))
             if(!facts.TryAdd(m.Groups[1].Value,m.Groups[2].Value))facts[m.Groups[1].Value]="conflicting";
         return facts;
     }
     private static Dictionary<string,string> Binding(ResearchProbeResult result)=>result.Status=="success"
         ?result.Facts.Where(x=>x.Key is "cid_sha256" or "boot_sha256" && Regex.IsMatch(x.Value,@"^[a-f0-9]{64}$")).ToDictionary(x=>x.Key,x=>x.Value):[];
-    public static string? MatchProfile(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results)
-    {
-        string? Fact(string probe,string fact)=>results.SingleOrDefault(p=>p.Id==probe && p.Status=="success")?.Facts.GetValueOrDefault(fact);
-        var matches=spec.Profiles.Where(p=>p.Architecture==Fact("identity","architecture") && p.RouterSHA256==Fact("firmware-hashes","router_sha256") &&
-            (p.FirmwareSHA256 is {} firmware ? firmware==Fact("firmware-hashes","firmware_sha256") : p.IdentityRequirements is {Length:>0}) &&
-            (p.IdentityRequirements??[]).All(r=>Fact(r.Probe,r.Fact)==r.Expected)).ToArray();
-        return matches.Length==1?matches[0].Id:null;
-    }
+    public static string? MatchProfile(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results) =>
+        FirmwareIdentityAdapter.Match(spec, results);
     public static ResearchFeatureResult[] Evaluate(ResearchSpec spec,IReadOnlyList<ResearchProbeResult> results,string? profile,string outcome)
-    {
-        return spec.Features.Select(feature=>
-        {
-            var reasons=new List<ResearchText>();var blocked=false;var unknown=false;
-            if(feature.Platforms is {Length:>0} && !feature.Platforms.Contains("windows")) { blocked=true;reasons.Add(new("Функция не реализована в Windows.","This operation is not implemented on Windows.")); }
-            if(feature.Profiles.Length>0 && profile is null) { unknown=true;reasons.Add(new("Профиль прошивки не подтверждён для этой операции.","Firmware profile is not confirmed for this operation.")); }
-            else if(feature.Profiles.Length>0 && !feature.Profiles.Contains(profile!)) { blocked=true;reasons.Add(new("Известная прошивка не поддерживается установщиком этой операции.","This known firmware is not supported by the operation installer.")); }
-            foreach(var requirement in feature.Requirements.Where(r=>(r.Platforms is not {Length:>0} || r.Platforms.Contains("windows")) && (r.Profiles is null || r.Profiles.Contains(profile??""))))
-            {
-                var probe=results.SingleOrDefault(x=>x.Id==requirement.Probe);
-                if(probe?.Status!="success" || !probe.Facts.TryGetValue(requirement.Fact,out var actual)) { unknown=true;reasons.Add(requirement.Label); }
-                else if(actual is "not-assessed" or "not-performed" or "unknown" or "conflicting") { unknown=true;reasons.Add(requirement.Label); }
-                else if(actual!=requirement.Expected) { blocked=true;reasons.Add(requirement.Label); }
-            }
-            if(outcome is "device_changed" or "cancelled" or "connection_lost" or "trust_rejected" or "time_limit") { unknown=true;reasons.Add(new("Сбор прерван; вывод требует повторной проверки.","Collection was interrupted; conclusions need a new survey.")); }
-            return new ResearchFeatureResult(feature.Id,feature.Title,blocked?"blocked":unknown?"unknown":"prerequisites_met",reasons.ToArray(),feature.Limitations);
-        }).ToArray();
-    }
+        => CapabilityPolicy.Evaluate(spec, results, profile, outcome, bindingComplete: true);
 }
 
 public static class ResearchReportFiles

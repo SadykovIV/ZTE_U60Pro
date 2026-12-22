@@ -66,6 +66,7 @@ extension AppModel {
                 append(operation?.message ?? (configuration != nil ? "Настройки Wi-Fi с VPN сохранены; сеть остаётся выключенной" : install ? "Компоненты VPN установлены" : "Состояние VPN обновлено"), progress: 1)
                 completion?(true)
             } catch {
+                if operation == nil && configuration == nil { vpnInspection = nil }
                 vpnError = error.localizedDescription
                 append("VPN: " + error.localizedDescription)
                 completion?(false)

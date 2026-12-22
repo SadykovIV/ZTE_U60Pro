@@ -1,0 +1,26 @@
+{
+  "facts": {
+    "identity": {"root": "1", "architecture": "aarch64"},
+    "permissions": {"data_safe": "1", "etc_safe": "1"},
+    "mounts": {"data_install_mount": "1", "data_suid": "1"},
+    "account-databases": {"account_databases_regular": "1"},
+    "ssh-layout": {"rc_local_syntax": "1", "rc_local_writable": "1"},
+    "tools-packages": {"tool_flock": "1"},
+    "firmware-hashes": {"firmware_identity_valid": "1", "router_identity_valid": "1"},
+    "launcher-abi": {"ui_hash_known": "1", "ui_present": "1", "service_hash_known": "1"}
+  },
+  "cases": [
+    {"name": "unknown firmware", "expected": {"ssh-accounts": "prerequisites_met", "launcher": "prerequisites_met", "vpn": "unknown", "native-esim": "unknown"}},
+    {"name": "limited account", "probe": "identity", "fact": "root", "value": "0", "expected": {"ssh-accounts": "blocked", "launcher": "blocked", "vpn": "blocked"}},
+    {"name": "incompatible display", "probe": "launcher-abi", "fact": "ui_hash_known", "value": "0", "expected": {"ssh-accounts": "prerequisites_met", "launcher": "blocked"}},
+    {"name": "display read timed out", "failedProbe": "launcher-abi", "expected": {"launcher": "unknown", "ssh-accounts": "prerequisites_met"}},
+    {"name": "ambiguous accounts", "probe": "account-databases", "fact": "account_databases_regular", "value": "conflicting", "expected": {"ssh-accounts": "unknown", "launcher": "prerequisites_met"}},
+    {"name": "unavailable mount details", "probe": "mounts", "fact": "data_install_mount", "value": "not-assessed", "expected": {"ssh-accounts": "unknown", "launcher": "unknown"}},
+    {"name": "boot unavailable", "partialBinding": true, "expected": {"ssh-accounts": "unknown", "launcher": "unknown"}},
+    {"name": "partial binding with incompatible display", "partialBinding": true, "probe": "launcher-abi", "fact": "ui_hash_known", "value": "0", "expected": {"launcher": "blocked", "ssh-accounts": "unknown"}},
+    {"name": "unsupported account observation", "probe": "account-databases", "fact": "account_databases_regular", "value": "NOT-PERFORMED", "expected": {"ssh-accounts": "unknown", "launcher": "prerequisites_met"}},
+    {"name": "unknown service hash", "probe": "launcher-abi", "fact": "service_hash_known", "value": "unknown", "expected": {"launcher": "unknown", "ssh-accounts": "prerequisites_met"}},
+    {"name": "missing backup lock", "probe": "tools-packages", "fact": "tool_flock", "value": "0", "expected": {"full-backup": "blocked", "ssh-accounts": "blocked", "launcher": "prerequisites_met"}},
+    {"name": "wrong CPU", "probe": "identity", "fact": "architecture", "value": "armv7l", "expected": {"launcher": "blocked", "ssh-accounts": "blocked", "native-esim": "unknown"}}
+  ]
+}

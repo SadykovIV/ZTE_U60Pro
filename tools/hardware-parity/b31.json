@@ -1,0 +1,205 @@
+{
+  "bound": true,
+  "expected": {
+    "agent": "prerequisites_met",
+    "config-backup": "prerequisites_met",
+    "diagnostic-apps": "prerequisites_met",
+    "full-backup": "prerequisites_met",
+    "full-restore": "unknown",
+    "generic-access": "prerequisites_met",
+    "imei": "prerequisites_met",
+    "launcher": "prerequisites_met",
+    "modem-backup": "prerequisites_met",
+    "native-esim": "unknown",
+    "opkg": "prerequisites_met",
+    "physical-euicc": "unknown",
+    "screen-localization": "prerequisites_met",
+    "ssh-accounts": "prerequisites_met",
+    "ttl": "prerequisites_met",
+    "user-data-backup": "prerequisites_met",
+    "vpn": "prerequisites_met"
+  },
+  "facts": {
+    "account-databases": {
+      "account_databases_regular": "1"
+    },
+    "agent-layout": {
+      "agent_update_layout": "1",
+      "curl_regular_executable": "1"
+    },
+    "backup-layout": {
+      "config_sources_present": "1",
+      "data_readable": "1"
+    },
+    "boot-protection": {
+      "restore_readiness": "unknown"
+    },
+    "diag-structure": {
+      "diag_dependencies": "1"
+    },
+    "discovery-tools": {
+      "discovery_tool_id": "1",
+      "discovery_tool_od": "1",
+      "discovery_tool_sleep": "1",
+      "discovery_tool_uname": "1",
+      "discovery_tool_wc": "1"
+    },
+    "esim-components": {
+      "native_isdr_access": "unknown",
+      "physical_euicc_management": "unknown"
+    },
+    "firmware-hashes": {
+      "b04_image_compatible": "different",
+      "firmware_identity_valid": "1",
+      "firmware_image_present": "1",
+      "firmware_sha256": "604e22f213e1bef241296e5aae161991989fd8df790057935c07d45101ae4263",
+      "mdm_sha256": "different",
+      "router_identity_valid": "1",
+      "router_sha256": "55c54f74aaa427940254a2f16c36771e675a80a002363e4f10b0dfcb604d9c6f"
+    },
+    "identity": {
+      "architecture": "aarch64",
+      "operating_system": "Linux",
+      "root": "1"
+    },
+    "init-runtime": {
+      "init_comm": "procd"
+    },
+    "ipa-runtime": {
+      "ipacm_sha256": "95385816da7b2edb9a977cee328c091753463fcd4a70a67fa1676e8b335c11c0",
+      "switch_sha256": "8947eee9c554453dc8eeb77df933cd12899f447c8c03df3505c57c7b526d22b9"
+    },
+    "launcher-abi": {
+      "service_hash_known": "1",
+      "ui_hash_known": "1",
+      "ui_present": "1"
+    },
+    "mounts": {
+      "dashboard_runtime_install_mount": "1",
+      "data_install_mount": "1",
+      "data_suid": "1",
+      "etc_dropbear_write_mount": "1",
+      "setup_anchor_install_mount": "1"
+    },
+    "partitions": {
+      "mmcblk0_readable": "1",
+      "mmcblk0boot0_readable": "1",
+      "mmcblk0boot1_readable": "1",
+      "modem_partition_layout_b31": "1"
+    },
+    "permissions": {
+      "dashboard_runtime_safe": "1",
+      "data_safe": "1",
+      "data_writable": "1",
+      "etc_safe": "1",
+      "etc_writable": "1",
+      "runtime_writable": "1",
+      "setup_anchor_safe": "1",
+      "tmp_private_stage_parent": "1"
+    },
+    "release": {
+      "openwrt_release": "23.05.4",
+      "package_arch": "aarch64_cortex-a53",
+      "zte_inner_version": "different",
+      "zte_integrate_version": "different"
+    },
+    "screen-abi": {
+      "cache_regular": "1",
+      "language_hashes_known": "1"
+    },
+    "ssh-layout": {
+      "rc_local_syntax": "1",
+      "rc_local_writable": "1"
+    },
+    "startup-structure": {
+      "startup_procd_rc_local": "1"
+    },
+    "storage": {
+      "data_free_131072": "1",
+      "data_free_16384": "1",
+      "data_free_32768": "1",
+      "data_free_65536": "1",
+      "etc_free_2048": "1"
+    },
+    "tools-core": {
+      "tool_awk": "1",
+      "tool_cat": "1",
+      "tool_chmod": "1",
+      "tool_cp": "1",
+      "tool_cut": "1",
+      "tool_df": "1",
+      "tool_grep": "1",
+      "tool_logger": "1",
+      "tool_mkdir": "1",
+      "tool_mv": "1",
+      "tool_nohup": "1",
+      "tool_pidof": "1",
+      "tool_readlink": "1",
+      "tool_rm": "1",
+      "tool_rmdir": "1",
+      "tool_sed": "1",
+      "tool_sh": "1",
+      "tool_sha256sum": "1",
+      "tool_stat": "1",
+      "tool_sync": "1",
+      "tool_tr": "1",
+      "tool_ubus": "1"
+    },
+    "tools-network": {
+      "tool_dnsmasq": "1",
+      "tool_ebtables": "1",
+      "tool_flock": "1",
+      "tool_ip": "1",
+      "tool_ip6tables": "1",
+      "tool_iptables": "1",
+      "tool_iptables_restore": "1",
+      "tool_iptables_save": "1",
+      "tool_lua": "1",
+      "tool_nft": "1",
+      "tool_ubus": "1",
+      "tool_uci": "1"
+    },
+    "tools-packages": {
+      "tool_awk": "1",
+      "tool_chroot": "1",
+      "tool_cmp": "1",
+      "tool_cp": "1",
+      "tool_dd": "1",
+      "tool_df": "1",
+      "tool_du": "1",
+      "tool_find": "1",
+      "tool_flock": "1",
+      "tool_gzip": "1",
+      "tool_mkfifo": "1",
+      "tool_mknod": "1",
+      "tool_od": "1",
+      "tool_readlink": "1",
+      "tool_sed": "1",
+      "tool_sha256sum": "1",
+      "tool_sort": "1",
+      "tool_stat": "1",
+      "tool_sync": "1",
+      "tool_tar": "1",
+      "tool_wc": "1"
+    },
+    "ttl-runtime": {
+      "hotplug_writable": "1",
+      "iptables_b31": "1",
+      "ttl_target": "1"
+    },
+    "ubus-inventory": {
+      "object_zwrt_web": "1"
+    },
+    "vpn-runtime": {
+      "lua_module_file_luci_jsonc": "present",
+      "lua_module_file_uci": "present",
+      "tun": "1"
+    },
+    "wifi-structure": {
+      "guest_2g_iface": "1",
+      "guest_5g_iface": "1"
+    }
+  },
+  "lost": false,
+  "profile": "b31"
+}

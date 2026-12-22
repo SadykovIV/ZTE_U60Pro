@@ -1,5 +1,21 @@
 # Скриншоты интерфейса
 
+## Manager 1.32.1 · Agent 2.13.0-preview.2
+
+Окна SwiftUI на Mac, тестовый запуск Avalonia на macOS и локальная копия веб-панели в Chrome. Снимки используют демонстрационные данные. Результаты реальных проверок приведены [отдельно](../MODEM-CAPABILITIES.ru.md).
+
+These are the SwiftUI views on Mac, Avalonia.Headless on macOS and the bundled web dashboard in Chrome with simulated API responses. The examples use synthetic data. Native Windows execution remains unverified.
+
+| Платформа / Platform | Русский | English |
+| --- | --- | --- |
+| macOS | [Возможности модема](1.32.1/macos-capabilities-ru.png) | [Capabilities](1.32.1/macos-capabilities-en.png) |
+| macOS | [VPN и USB](1.32.1/macos-vpn-ru.png) | [VPN and USB](1.32.1/macos-vpn-en.png) |
+| macOS | [Профили eUICC](1.32.1/macos-esim-ru.png) | [eUICC profiles](1.32.1/macos-esim-en.png) |
+| macOS | [IPv4 TTL](1.32.1/macos-ttl-ru.png) | [IPv4 TTL](1.32.1/macos-ttl-en.png) |
+| Windows | [Возможности модема](1.32.1/windows-capabilities-ru.png) | [Capabilities](1.32.1/windows-capabilities-en.png) |
+| Windows | [Диагностика](1.32.1/windows-diagnostics-ru.png) | [Diagnostics](1.32.1/windows-diagnostics-en.png) |
+| Web | [Возможности агента](1.32.1/web-capabilities-ru.png) | [Agent checks](1.32.1/web-capabilities-en.png) |
+
 ## Диагностика 1.24.4
 
 Исторические снимки **macOS build 41 / Windows 1.24.4.0**. В следующем

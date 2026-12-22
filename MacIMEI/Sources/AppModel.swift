@@ -23,7 +23,15 @@ import AppKit
     @Published var adbTogglePending = false
     @Published var sectionRefreshErrors: [ConnectionOverviewSection: String] = [:]
     @Published var sectionsUpdatedAt: Date?
-    var channelSession: ReadOnlyChannelSession?
+    var channelSession: ReadOnlyChannelSession? {
+        didSet {
+            if oldValue !== channelSession {
+                capabilityCheck?.cancel()
+                capabilities = nil
+                capabilityMessage = ""
+            }
+        }
+    }
     @Published var skipFirmwareCheck = false
     @Published var backupSuffix = ""
     @Published var setupPending = false
@@ -82,7 +90,9 @@ import AppKit
     @Published var diagnosticExportSummary = ""
     @Published var firmwareSupportExportURL: URL?
     @Published var firmwareSupportExportSummary = ""
-    @Published var firmwareResearchReport: FirmwareResearchReport?
+    @Published var capabilities: ModemCapabilities?
+    @Published var capabilityMessage = ""
+    @Published var capabilityCheck: ResearchCancellation?
     @Published var activityEvents: [ActivityEvent] = []
     @Published var activitySearch = ""
     @Published var journalWarning = ""
@@ -157,7 +167,7 @@ import AppKit
         return "Оба IMEI корректны по формату и контрольной сумме"
     }
     var canApply: Bool { canManage && !pendingOperation && !setupPending && !diagnosticADBPending && imeiRecordCount != nil && IMEI.valid(imei1) && (imeiRecordCount == 1 ? imei1 != currentIMEI1 : IMEI.valid(imei2) && imei1 != imei2 && (imei1 != currentIMEI1 || imei2 != currentIMEI2)) }
-    var canReplaceCore: Bool { connected && activeChannel == .ssh && accessReady && permitsSSHOperations && !busy && !terminalActive && !adbTogglePending && !systemRestorePending }
+    var canReplaceCore: Bool { connected && activeChannel == .ssh && accessReady && !nonRootSession && permitsSSHOperations && !busy && !terminalActive && !adbTogglePending && !systemRestorePending }
     var canManage: Bool { canReplaceCore && !coreReplacementPending }
     var ttlValidationMessage: String {
         do {
@@ -167,7 +177,8 @@ import AppKit
         } catch { return error.localizedDescription }
     }
     var canApplyTTL: Bool {
-        guard canManage, let status = ttlStatus,
+        guard canManage, !pendingOperation, !diagnosticADBPending,
+              let status = ttlStatus, status.capability != .unknown,
               let configuration = try? TTLConfiguration(outboundEnabled: ttlOutboundEnabled, outboundText: ttlOutboundValue,
                                                        inboundIncrementEnabled: ttlInboundIncrementEnabled, inboundIncrementText: ttlInboundIncrementValue) else { return false }
         return configuration.isDisabled || status.canApply
@@ -241,7 +252,7 @@ import AppKit
         mergeChannelStatuses([ConnectionChannelStatus(mode: .ssh, state: .available, message: "SSH и устройство проверены")])
         connectedIMEI = state.imeis[0]
         currentIMEI1 = state.imeis[0]; currentIMEI2 = state.imeis.count == 2 ? state.imeis[1] : ""; imeiRecordCount = state.imeis.count; imeiReadNote = state.imeis.count == 1 ? "NV550: активна только первая запись. Второй IMEI не создаётся." : ""
-        firmware = state.identity.firmwareHash == ModemEngine.firmwareHash ? "CN_ZTE_MU5250V1.0.0B31" : "Непроверенная прошивка"; connected = true
+        firmware = modemInformation?.firmware ?? ""; connected = true
     }
     func acceptIMEIRead(_ state: DeviceState) throws {
         try require((1...2).contains(state.imeis.count), "Не подтверждено число активных NV550")
@@ -267,7 +278,7 @@ import AppKit
             accessReady = true; activeChannel = .ssh
             channelSession = nil; channelSummary = nil; connectedWebIdentity = nil
             mergeChannelStatuses([ConnectionChannelStatus(mode: .ssh, state: .available, message: "SSH и устройство проверены")])
-            firmware = state.identity.firmwareHash == ModemEngine.firmwareHash ? "CN_ZTE_MU5250V1.0.0B31" : "Непроверенная прошивка"
+            firmware = modemInformation?.firmware ?? ""
             connected = true
         }
         // Display values do not replace full NV records required before writes.
@@ -504,7 +515,12 @@ import AppKit
                     let engine = try ModemEngine(root: root, resources: assets, connection: config) { [weak self] message, value in
                         Task { @MainActor [weak self] in self?.append(message, progress: value) }
                     }
-                    return try engine.locked { try target.verify(engine); return try TTLSettingsManager(engine: engine).perform(configuration: configuration) }
+                    return try engine.locked {
+                        try target.verify(engine)
+                        let result = try TTLSettingsManager(engine: engine).perform(configuration: configuration)
+                        try target.verify(engine)
+                        return result
+                    }
                 }.value
                 ttlStatus = result
                 if result.state != .error && result.state != .unsupported {

@@ -99,13 +99,19 @@ wait
         Uri url;
         try { url = Address(host); }
         catch (ArgumentException) { var bad = new AgentWebObservation("invalid-address"); return new("", bad, bad, bad); }
-        var computer = (http ?? ((uri, token) => ProbeAsync(uri, ct: token)))(url, ct);
+        async Task<AgentWebObservation> FromComputer()
+        {
+            if (ct.IsCancellationRequested) return new("cancelled");
+            try { return await (http is null ? ProbeAsync(url, ct: ct) : http(url, ct)).ConfigureAwait(false); }
+            catch (Exception) { return new(ct.IsCancellationRequested ? "cancelled" : "unreachable"); }
+        }
+        var computer = FromComputer();
         (AgentWebObservation Loopback, AgentWebObservation Lan) pair;
         try { pair = Parse(await remote(Command(host), ct).ConfigureAwait(false)); }
         catch (Exception) { var bad = new AgentWebObservation(ct.IsCancellationRequested ? "cancelled" : "ssh-unavailable"); pair = (bad, bad); }
-        AgentWebObservation pc;
-        try { pc = await computer.ConfigureAwait(false); }
-        catch (Exception) { pc = new(ct.IsCancellationRequested ? "cancelled" : "unreachable"); }
+        var pc = await computer.ConfigureAwait(false);
+        if (pc.Code == "timeout" && pair.Loopback.Available && pair.Lan.Available && !ct.IsCancellationRequested)
+            pc = await FromComputer().ConfigureAwait(false);
         return new(url.AbsoluteUri, pair.Loopback, pair.Lan, pc);
     }
 }

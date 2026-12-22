@@ -5,6 +5,7 @@ import { confirmLan } from '../../data/client'
 import type { DnsConfig, LanConfig } from '../../types'
 import { Button, Field, Input, Toggle } from '../../ui/controls'
 import { toast, toastError } from '../../ui/feedback'
+import CableSection from './CableSection'
 import { Card } from '../../ui/primitives'
 
 const DNS_PRESETS: { label: string; v: DnsConfig }[] = [
@@ -27,9 +28,15 @@ function DnsSection() {
   const [dns, setDns] = useState<DnsConfig>({ primary: '', secondary: '' })
   const [busy, setBusy] = useState(false)
 
+  const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    api.dnsGet().then(setDns).catch(() => {})
-  }, [])
+    let active = true
+    api.dnsGet().then(value => {
+      if (active) { setDns(value); setLoad('ready') }
+    }).catch(() => { if (active) setLoad('error') })
+    return () => { active = false }
+  }, [attempt])
 
   async function save() {
     setBusy(true)
@@ -48,6 +55,13 @@ function DnsSection() {
       setBusy(false)
     }
   }
+
+  if (load !== 'ready') return <Card title={t("DNS servers")}>
+    {load === 'loading' ? <p role="status">{t('Loading…')}</p> : <div role="alert">
+      <p className="mb-2 text-sm">{t('Could not read the router settings.')}</p>
+      <Button onClick={() => { setLoad('loading'); setAttempt(n => n + 1) }}>{t('Refresh')}</Button>
+    </div>}
+  </Card>
 
   return (
     <Card title={t("DNS servers")}>
@@ -92,9 +106,15 @@ function LanSection() {
   const [busy, setBusy] = useState(false)
   const [transition, setTransition] = useState<{ key: string; values?: Values } | null>(null)
 
+  const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    api.lanGet().then(setLan).catch(() => {})
-  }, [])
+    let active = true
+    api.lanGet().then(value => {
+      if (active) { setLan(value); setLoad('ready') }
+    }).catch(() => { if (active) setLoad('error') })
+    return () => { active = false }
+  }, [attempt])
 
   async function save() {
     setBusy(true)
@@ -141,6 +161,13 @@ function LanSection() {
       setBusy(false)
     }
   }
+
+  if (load !== 'ready') return <Card title={t("LAN / DHCP")}>
+    {load === 'loading' ? <p role="status">{t('Loading…')}</p> : <div role="alert">
+      <p className="mb-2 text-sm">{t('Could not read the router settings.')}</p>
+      <Button onClick={() => { setLoad('loading'); setAttempt(n => n + 1) }}>{t('Refresh')}</Button>
+    </div>}
+  </Card>
 
   return (
     <Card title={t("LAN / DHCP")}>
@@ -189,6 +216,7 @@ export default function RouterTab() {
   return (
     <div className="space-y-3">
       <LanSection />
+      <CableSection />
       <DnsSection />
     </div>
   )

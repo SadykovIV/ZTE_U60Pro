@@ -23,9 +23,10 @@ public sealed partial class WindowsModemService
         {
             journal.HostStage("validating_request");
             EsimValidation.Request(request);
-            if (shell is null || !_snapshot.IsConnected || _snapshot.ConnectionMode != "SSH") throw new EsimException();
+            if (shell is null || _snapshot.IsRoot == false || !_snapshot.IsConnected || _snapshot.ConnectionMode != "SSH") throw new EsimException();
             var target = (_host, _port, _keyPath, _knownHostsPath);
             journal.HostStage("checking_target");
+            await VerifySelectedSshAsync(ct);
             var observation = await shell.RunAsync(EsimReadBinding.Command, timeout: TimeSpan.FromSeconds(10), ct: ct);
             var boot = EsimReadBinding.Parse(observation.ExitCode, observation.Stdout);
             journal.HostStage("verifying_bundle");

@@ -28,6 +28,15 @@ private final class Probe: RemoteTransport {
         var count = 0
         func test(_ title: String, _ work: () throws -> Void) throws { try work(); count += 1; print("PASS " + title) }
         func engine(_ probe: Probe) throws -> ModemEngine { try ModemEngine(root: temp.appendingPathComponent(UUID().uuidString), resources: temp, connection: Connection(host: "192.168.0.1", port: "2222", keyPath: "/dev/null", knownHostsPath: "/dev/null"), transport: probe) }
+        try test("Diagnostic image warnings reflect measured hashes across profiles") {
+            let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+            let spec = try ResearchSpecification.load(resources)
+            try check(ModemInformationManager.imageWarning(nil, resources: resources) == nil, "A missing hash is not a mismatch")
+            for hash in spec.profiles.compactMap(\.firmwareSHA256) {
+                try check(ModemInformationManager.imageWarning(hash, resources: resources) == nil, "Known image flagged against a different profile")
+            }
+            try check(ModemInformationManager.imageWarning(String(repeating: "a", count: 64), resources: resources) != nil, "Unknown measured image needs context")
+        }
         try test("Unknown firmware retains its measured identity during read-only diagnostics") {
             let probe = Probe(); probe.unknown = true
             let e = try engine(probe)

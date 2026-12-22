@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render production SwiftUI screens with temporary model data, never a modem.
 
-The UI harness uses a disconnected model, isolated preferences, synthetic inventory
+The UI harness uses an offline model, isolated preferences, synthetic inventory
 and a temporary .app. No existing connection profile or catalog cache is used.
 """
 from pathlib import Path
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='manager-ui-', dir=root / '.build') as d
     (app / 'MacOS').mkdir(parents=True)
     resources = app / 'Resources'
     resources.mkdir()
-    for name in ['Branding', 'Localization', 'Catalog', 'Terminal']:
+    for name in ['Branding', 'Localization', 'Catalog', 'Terminal', 'FirmwareResearch']:
         shutil.copytree(root / 'Resources' / name, resources / name)
     (resources / 'DiagnosticTools').mkdir()
     shutil.copy2(root / 'Resources/DiagnosticTools/bundle.json', resources / 'DiagnosticTools/bundle.json')

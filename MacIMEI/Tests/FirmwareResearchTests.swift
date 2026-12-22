@@ -194,13 +194,73 @@ private final class FakeRunner: ResearchProcessRunning {
         try check(unsupported.allSatisfy { $0.state == "blocked" }, "A known firmware profile excluded by current operation is a confirmed blocker")
         let bundledResources = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources")
         let bundled = try ResearchSpecification.load(bundledResources)
-        try check(bundled.probes.count == 58 && bundled.features.count == 19 && bundled.revision == 16 && bundled.observations?.count == 76, "Bundled reviewed specification")
+        try check(bundled.probes.count == 58 && bundled.features.count == 19 && bundled.revision == 17 && bundled.observations?.count == 76, "Bundled reviewed specification")
         var values = [String: [String: String]]()
         for feature in bundled.features { for requirement in feature.requirements where requirement.profiles == nil || requirement.profiles!.contains("b31") { values[requirement.probe, default: [:]][requirement.fact] = requirement.equals } }
         values["boot-protection"]?["restore_readiness"] = "not-assessed"
         values["esim-components"]?["physical_euicc_management"] = "not-assessed"
         values["esim-components"]?["native_isdr_access"] = "not-assessed"
         let prerequisites = bundled.probes.map { probe in ResearchProbeResult(id: probe.id, title: probe.title, category: probe.category, command: probe.command, outcome: "success", exitCode: 0, stdout: "", stderr: "", durationSeconds: 0, facts: values[probe.id] ?? [:]) }
+        let plan = try bundled.forCapabilities()
+        try check(plan.probes.count == 28 && plan.features.count == 17 && !plan.probes.contains { $0.id == "service-health" }, "Capability plan covers only feature dependencies")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let aliases = try bundled.features.filter { ["generic-access", "ssh", "preparation"].contains($0.id) }.map { try encoder.encode($0.requirements) }
+        try check(aliases.count == 3 && Set(aliases).count == 1, "Do not hide diverging SSH requirements")
+        let selected = SSHReadProof(cid: cid)
+        var capabilityReport = FirmwareResearchReport(startedAt: "", specificationRevision: plan.revision, transport: "ssh",
+                                           outcome: "partial", authorization: "none", continuityVerified: true,
+                                           binding: ["cid": cidHash, "boot": bootHash],
+                                           probes: prerequisites.filter { row in plan.probes.contains { $0.id == row.id } }, application: [:])
+        struct Scenario: Decodable {
+            let name: String
+            let probe, fact, value, failedProbe: String?
+            let partialBinding: Bool?
+            let expected: [String: String]
+        }
+        struct Fixture: Decodable { let facts: [String: [String: String]]; let cases: [Scenario] }
+        let sharedFile = bundledResources.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tools/modem-capability-cases.json")
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: sharedFile))
+        try check(!fixture.cases.isEmpty, "Missing shared capability cases")
+        for sample in fixture.cases {
+            var facts = fixture.facts
+            if let probe = sample.probe, let fact = sample.fact { facts[probe]?[fact] = sample.value }
+            var input = capabilityReport
+            if sample.partialBinding == true { input.binding.removeValue(forKey: "boot") }
+            input.probes = plan.probes.map { probe in
+                let failed = probe.id == sample.failedProbe
+                return ResearchProbeResult(id: probe.id, title: probe.title, category: probe.category, command: "",
+                    outcome: failed ? "timeout" : "success", exitCode: failed ? nil : 0,
+                    stdout: "", stderr: "", durationSeconds: 0, facts: facts[probe.id] ?? [:])
+            }
+            let rows = try ModemCapabilities.assess(input, plan: plan, proof: selected).features
+            if sample.partialBinding == true {
+                try check(rows.allSatisfy { !$0.evidence.isEmpty && $0.state != "prerequisites_met" }, "Incomplete binding is explained on each row")
+            }
+            for (id, state) in sample.expected {
+                try check(rows.first { $0.id == id }?.state == state, "Shared case: " + sample.name + " / " + id)
+            }
+        }
+        let unknown = try ModemCapabilities.assess(capabilityReport, plan: plan, proof: selected)
+        try check(unknown.profile == nil && unknown.partial && unknown.features.contains { $0.state == "prerequisites_met" && $0.evidence.isEmpty }, "Unknown firmware still has independent capabilities")
+        try check(unknown.features.first { $0.id == "vpn" }?.state == "unknown", "Unmatched VPN adapter never appears ready")
+        capabilityReport.binding.removeValue(forKey: "boot")
+        let limitedReport = try ModemCapabilities.assess(capabilityReport, plan: plan, proof: selected)
+        try check(!limitedReport.bindingComplete && !limitedReport.features.contains { $0.state == "prerequisites_met" }, "Partial binding never shows readiness")
+        for reason in ["cid", "boot", "cancelled", "lost", "adb", "archived"] {
+            var bad = capabilityReport
+            if reason == "cid" { bad.binding["cid"] = bootHash }
+            if reason == "cancelled" { bad.outcome = "cancelled" }
+            if reason == "lost" { bad.continuityVerified = false }
+            if reason == "adb" { bad.transport = "adb" }
+            if reason == "archived" { bad.specificationRevision -= 1 }
+            let proof = reason == "boot" ? SSHReadProof(bootID:"unobserved") : selected
+            try check((try? ModemCapabilities.assess(bad, plan: plan, proof: proof)) == nil, "Rejected mixed survey: " + reason)
+        }
+        var invalidExit = identityProbe
+        invalidExit.remoteExitCode = 1
+        try check(FirmwareResearchCollector.assess(specification(), results:[invalidExit], profile:"b31")[0].state == "unknown", "Rejected failed remote exit")
         let realB31 = bundled.profiles.first { $0.id == "b31" }!
         let hashProbe = ResearchProbeResult(id:"firmware-hashes", title:title, category:"identity", command:"", outcome:"success", exitCode:0, stdout:"", stderr:"", durationSeconds:0, facts:["firmware_sha256":realB31.firmwareSHA256!,"router_sha256":realB31.routerSHA256])
         try check(FirmwareResearchCollector.profile(bundled, results:[identityProbe,hashProbe]) == "b31", "Successful B31 identity and pinned hashes select the exact profile")

@@ -42,7 +42,7 @@ public sealed class SystemBackupManager(SshTransport ssh, DeviceFeatureService f
     public const int ChunkBytes = 8 * 1024 * 1024;
     private const long ReserveBytes = 64L * 1024 * 1024;
     private const string HelperHash = "24580a6e05567db9b98d20efd54b87a7b4a7fee2a240be793c0629f1305bd53c";
-    private static readonly string[] Names = ["mmcblk0", "mmcblk0boot0", "mmcblk0boot1"];
+    private static readonly string[] Names = StorageHardwareAdapter.Targets;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,

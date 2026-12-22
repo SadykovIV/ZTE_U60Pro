@@ -10,6 +10,15 @@ static class PageInstallerTests
  public static async Task RunLauncherProfiles(string resources,string storage,Action<bool,string> check)
  {
   DeviceFeatureService Service(FakeShell fake)=>new(fake,resources,storage);
+  foreach (var invalid in new[] {
+      "aarch64\n0\nmissing\nmissing\nabsent\nunknown",
+      "aarch64\n0\nmissing\nmissing\nabsent\nclear\nclear",
+      "aarch64\n0\nmissing\nmissing\npresent\nclear",
+      "aarch64\n0\nmissing\nmissing\nabsent\n" + new string('x', 2049) })
+  {
+      try { DisplayHardwareAdapter.Parse(invalid, "fixture"); throw new Exception("invalid display response accepted"); }
+      catch (DeviceFeatureException) { check(true, "ambiguous display response rejected"); }
+  }
   foreach(var ui in new[]{"8d2ebbde880934f52195ad9595815d728f7aa4671bb0633d5a5149b09467ae90","d6c3cd409705d5aa9c12185c84074513b159088025f005da7dbf01c51e3c3715","e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9","16eb92e27f54b5cf5c6b316a6e7a62b782053a2a609d0d4904a7f08a7bc0afa4","dbe6eadc92d43a0cd7206264f9d75ab242df90e88c02ee2ba3ac65598b58523e","0db2294b3e428fb53f4b6b725063ad8ffd9c396e5a27c54452f0ea479fa78f3b"})
   {
    var f=new FakeShell{FirmwareIdentity="absent",RouterIdentity="absent",UiIdentity=ui,Hash=AgentPackage.Sha256,FreshVpn=true,LauncherAbsent=true,Layout=LauncherLayout.Default.Encode()};
@@ -183,6 +192,20 @@ static class PageInstallerTests
   async Task Reject(Func<Task> action,string label){try{await action();}catch(Exception e){check(!e.Message.Contains("PRIVATE"),"installer errors remain fixed: "+label);check(true,label);return;}throw new Exception("accepted "+label);}
   try
   {
+   var currentAgent = new FakeShell { Hash=AgentPackage.Sha256 };
+   check(await Service(currentAgent).RefreshDashboardIfCurrentAsync(default) && currentAgent.ProcessReads==3 &&
+       currentAgent.Events.SequenceEqual(new[]{"dashboard_preflight","dashboard_install"}),"repeat update keeps the existing agent process");
+   var oldAgent = new FakeShell();
+   check(!await Service(oldAgent).RefreshDashboardIfCurrentAsync(default) && oldAgent.Uploads.Count==0,"old agent does not enter dashboard-only path");
+   var interrupted = new FakeShell { Hash=AgentPackage.Sha256, ProcessDrift=true };
+   await Reject(()=>Service(interrupted).RefreshDashboardIfCurrentAsync(default),"process changed during dashboard preflight");
+   check(!interrupted.Events.Contains("dashboard_install"),"no panel commit after process change");
+   var journal=Path.Combine(storage,"core-replacement-pending.json");
+   File.WriteAllText(journal,"fixture");
+   try {
+       var pendingAgent = new FakeShell { Hash=AgentPackage.Sha256 };
+       check(!await Service(pendingAgent).RefreshDashboardIfCurrentAsync(default) && pendingAgent.Commands.Count==0,"pending recovery is not bypassed");
+   } finally { File.Delete(journal); }
    var b28=new FakeShell{FirmwareIdentity=new string('b',64),RouterIdentity=new string('c',64),FreshVpn=true};
    var serviceStorage=Path.Combine(storage,"firmware-policy");
    Directory.CreateDirectory(Path.Combine(serviceStorage,"SSH"));
@@ -279,7 +302,7 @@ static class PageInstallerTests
     check(ZteImeiStudio.Windows.Localization.Translate(status.Detail)=="The tile startup service is missing. Reinstalling will restore it and preserve the layout.","missing-service English reason is present in the production catalog");
     ZteImeiStudio.Windows.Localization.SetLanguage("ru",persist:false);
     check(status.Detail=="Служба запуска плиток отсутствует. Повторная установка восстановит её, сохранив раскладку.","missing-service status gives a fixed repair reason");
-    if(noVpn)await CheckActualServiceProbe(shell.Commands.Single(c=>c.StartsWith("set -eu; uname -m; id -u; sha256sum /usr/bin/zte_topsw_devui")),check);
+    if(noVpn)await CheckActualServiceProbe(shell.Commands.Single(c=>c.Equals(DisplayHardwareAdapter.Probe)),check);
     var repaired=await Service(shell).InstallLauncherAsync();
     check(repaired.State=="ready"&&repaired.Running&&repaired.CanApplyLayout,"explicit install repairs missing startup service, VPN absent="+noVpn);
     check(shell.Layout.SequenceEqual(oldLayout)&&shell.Pages!.SequenceEqual(oldPages)&&shell.StagedPages==0,"service repair preserves exact page order and information layout");
@@ -476,6 +499,7 @@ static class PageInstallerTests
         public byte[]? Pages; public bool UnsafePages,CorruptPageReadback,ChangeBootOnUpload,UnknownPageWrite,ChangePagesOnUpload;public int PageWrites,StagedPages;public readonly Dictionary<string,byte[]> Uploads=[];
         public string UiIdentity="e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9",UiInitIdentity="a30da6481637f1fd94e037373d406e574be7e722937a4965325086740be67e35";
         public string FirmwareIdentity=DeviceFeatureService.FirmwareHash,RouterIdentity=DeviceFeatureService.RouterHash;public bool MalformedIdentity,ChangeBootOnAnyUpload;public string PlatformReply="0\nLinux\naarch64";
+        public int ProcessReads; public bool ProcessDrift;
         public bool AccessReadError,AccessProofDrift;public int AccessProofReads;public bool CustomBadPost;public string Hash=AgentPackage.LegacyVpnSha256;public string? BackupHash;public bool AgentRunning=true,AgentStartup=true,AgentPending;
         public string FailPhase="",Failure="";public string? FailureStderr;public bool FreshVpn;public bool LauncherApplied,ChangeLayout,Stopped;public string LauncherService="service-ok";public bool LauncherAbsent,BadLauncherIntegrity,WrongLauncherCid,LauncherPending;public byte[] Layout=new LauncherLayout("tiles",LauncherLayout.MetricIds.Reverse().Select((id,i)=>new LauncherMetric(id,i<4)).ToArray()).Encode();
         public bool WatchWaitsForLock,RemoteLock,FailAfterReleaseStatus;public int StartAfterProbes, RunningProbes; public List<string> Events=[],Commands=[],Cleanup=[],Requests=[]; public string VpnStatusHash="missing";
@@ -494,6 +518,11 @@ static class PageInstallerTests
         public Task<RemoteResult> RunAsync(string command,byte[]? stdin=null,TimeSpan? timeout=null,CancellationToken ct=default)
         {
             Commands.Add(command);
+            if(command==AccessAgentReusePolicy.Command(false))
+            {
+                ProcessReads++;
+                return Task.FromResult(Reply("AGENT_ACCESS_PROOF "+Hash+(ProcessDrift&&ProcessReads>1?" 6":" 5")+" 42\n"));
+            }
             if(command.Contains("mkdir /tmp/zte-imei-app.lock"))RemoteLock=true;
             if(command.Contains("rmdir /tmp/zte-imei-app.lock"))RemoteLock=false;
             if(command.StartsWith("set -eu; test -f /data/zte-agent") && command.Contains("test -x /data/zte-agent")) return Task.FromResult(Hash=="absent"?new RemoteResult(1,[],[]):Reply(Hash));
@@ -511,7 +540,7 @@ static class PageInstallerTests
             if(command=="ubus call system board")return Task.FromResult(Reply("{\"model\":\"Synthetic B28-like fixture\"}"));
             if(command=="uname -s; uname -r; uname -m")return Task.FromResult(Reply("Linux\nfixture-kernel\naarch64\n"));
             if(command == "set -eu; if test ! -e /data/zte-agent && test ! -L /data/zte-agent; then echo absent; else test -f /data/zte-agent && test ! -L /data/zte-agent || exit 73; sha256sum /data/zte-agent | cut -d ' ' -f1; fi") return Task.FromResult(Reply(Hash));
-            if(command.StartsWith("set -eu; uname -m; id -u; sha256sum /usr/bin/zte_topsw_devui"))
+            if(command.Equals(DisplayHardwareAdapter.Probe))
             {
                 string Pin(string name)=>(string)typeof(DeviceFeatureService).GetField(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
                 if(LauncherAbsent)return Task.FromResult(Reply("aarch64\n0\n"+UiIdentity+"\n"+UiInitIdentity+"\nabsent\nclear"));
@@ -542,6 +571,8 @@ static class PageInstallerTests
             if(command.Contains("; sh '/tmp/zte-vpn-install-")) { var installed=Step("vpn_components","VPN_COMPONENTS_INSTALLED"); if(installed.Success) {FreshVpn=false;VpnStatusHash=(string)typeof(DeviceFeatureService).GetField("VpnHelperHash",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;}return Task.FromResult(installed); }
             if(command.StartsWith("for c in lua "))return Task.FromResult(Reply());
             if(command.StartsWith("if test -e /data/zte-vpn"))return Task.FromResult(Reply(FreshVpn?"ABSENT":"PRESENT"));
+            if(command.StartsWith("for f in /data/zte-vpn/vpnctl; do if test -f ") && command.EndsWith("else echo missing; fi; done"))
+                return Task.FromResult(Reply(VpnStatusHash));
             if(command=="test -d /data/zte-vpn && test ! -L /data/zte-vpn && echo SAFE")return Task.FromResult(Reply("SAFE"));
             if(command.StartsWith("set -eu; if test -e /data/zte-vpn"))return Task.FromResult(Reply((FreshVpn?"ABSENT":"PRESENT")+"\n"+VpnStatusHash+"\nHELPER_LAYOUT_READY"));
             if(command.EndsWith("/vpnctl request")){

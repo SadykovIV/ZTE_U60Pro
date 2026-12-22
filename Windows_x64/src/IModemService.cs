@@ -71,6 +71,7 @@ public enum ModemOperation
     ApplyLauncherPages,
     VerifyBackupKey,
     CancelComponentCleanup,
+    RefreshMemory,
 }
 
 public sealed record OperationRequest(
@@ -113,7 +114,13 @@ public sealed record DeviceSnapshot(
     bool AdbControlSupported = false,
     string? AdbStatus = null,
     bool ComponentCleanupPending = false,
-    string? ScreenLocalization = null);
+    string? ScreenLocalization = null,
+    Guid? SessionId = null,
+    bool? IsRoot = null,
+    MemorySnapshot? Memory = null);
+
+public sealed record MemorySnapshot(DateTimeOffset CheckedAt, long? TotalKiB, long? AvailableKiB,
+    long? FreeKiB, long? DataTotalKiB, long? DataAvailableKiB);
 
 public sealed record VpnPageSnapshot(
     bool Installed,
@@ -129,7 +136,10 @@ public sealed record VpnPageSnapshot(
     IReadOnlyList<Features.VpnSubscription>? Subscriptions = null,
     Features.VpnImportSummary? LastImport = null,
     bool Ikev2Connected = false,
-    string? Ikev2State = null);
+    string? Ikev2State = null,
+    string? CableNetwork = null,
+    bool UsesCableController = false,
+    bool? NetworkOk = null);
 
 public sealed record VpnProfileSnapshot(string Id, string Name, string Transport, bool Active, string Protocol = "vless",
     string? SubscriptionId = null, bool UpdateAvailable = false, bool RemovedFromSubscription = false, IReadOnlyList<string>? Warnings = null);
@@ -175,6 +185,8 @@ public interface IModemService
 {
     ConnectionSettingsSnapshot GetConnectionSettings() => new();
     Task<Esim.EsimResult> RunEsimAsync(Esim.EsimRequest request, IProgress<string>? progress, CancellationToken ct = default) => throw new Esim.EsimException();
+    Task<ModemCapabilities> CheckCapabilitiesAsync(IProgress<ResearchProgress>? progress, CancellationToken ct = default)
+        => throw new NotSupportedException();
     Task<ResearchReport?> GetFirmwareResearchAsync(CancellationToken ct = default) => Task.FromResult<ResearchReport?>(null);
     Task<ResearchReport> CollectFirmwareResearchAsync(IReadOnlyDictionary<string,string> parameters, IProgress<ResearchProgress>? progress, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResearchReport> CollectPreparationResearchAsync(IReadOnlyDictionary<string,string> parameters, IProgress<ResearchProgress>? progress, CancellationToken ct = default)

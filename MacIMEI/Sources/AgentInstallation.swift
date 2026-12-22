@@ -57,7 +57,10 @@ struct AgentInstallationStatus: Sendable {
         var value = Self(), seen = Set<String>()
         for line in text.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 1).map(String.init)
-            guard fields.count == 2 else { continue }
+            try require(fields.count == 2, "Повреждён ответ проверки агента")
+            if ["AGENT_RUNNING", "AGENT_STARTUP", "AGENT_PENDING"].contains(fields[0]) {
+                try require(["yes", "no"].contains(fields[1]), "Повреждён ответ проверки агента")
+            }
             try require(seen.insert(fields[0]).inserted, "Повтор данных состояния агента")
             switch fields[0] {
             case "AGENT_SHA": value.hash = fields[1]
@@ -68,7 +71,7 @@ struct AgentInstallationStatus: Sendable {
             case "AGENT_WARNING":
                 try require(fields[1] == "OWNER", "Неизвестное предупреждение проверки агента")
                 value.warningCode = fields[1]
-            default: break
+            default: throw IMEIError.message("Неизвестное поле проверки агента")
             }
         }
         func hash(_ value: String) -> Bool { value.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil }
@@ -169,14 +172,38 @@ final class AgentInstallationManager {
         // VPN and launcher components are managed by their own operations.
         return try installDashboard(payload) { try install(candidate) }
     }
+    /// Reinstall the UI independently on a healthy, up-to-date installation.
+    /// A journal belongs to the original recovery path. Once this method starts
+    /// a panel update, an error must not trigger a second, broader operation.
+    func refreshDashboardIfCurrent() throws -> Bool {
+        try require(engine.lockFD >= 0, "Установка панели требует блокировки приложения")
+        let journals = ["setup-pending.json", "core-replacement-pending.json"]
+        guard !journals.contains(where: { engine.fm.fileExists(atPath: engine.root.appendingPathComponent($0).path) }),
+              !ComponentCleanup.hasPending(root: engine.root) else { return false }
+        let status = try inspect()
+        guard status.hash == BundledAgent.sha256, status.running, status.startupReady,
+              !status.recoveryPending, status.warningCode == nil else { return false }
+        let process = try currentProcess()
+        _ = try installDashboardForCurrentAgent(expected: process)
+        try require(try currentProcess() == process, "Процесс агента изменился. Обновите сведения о модеме.")
+        return true
+    }
+
+    private func currentProcess() throws -> AccessAgentProcessProof {
+        let reply = try engine.transport.run(AccessAgentProcessProof.command(), input: nil, timeout: 20)
+        try require(reply.status == 0, "Не подтверждён процесс текущего агента")
+        return try AccessAgentProcessProof.parse(reply.stdout, allowedHashes: [BundledAgent.sha256])
+    }
+
     /// Core replacement already committed. A panel retry must never dispatch
     /// the binary installer, including when its old recovery state is present.
-    func installDashboardForCurrentAgent() throws -> AgentInstallationStatus {
+    func installDashboardForCurrentAgent(expected: AccessAgentProcessProof? = nil) throws -> AgentInstallationStatus {
         let payload = try AgentDashboardPayload.load(engine.resources)
         return try installDashboard(payload) {
-            let reply = try self.engine.transport.run(AccessAgentProcessProof.command(), input: nil, timeout: 20)
-            try require(reply.status == 0, "Не подтверждён процесс текущего агента")
-            _ = try AccessAgentProcessProof.parse(reply.stdout, allowedHashes: [BundledAgent.sha256])
+            let process = try self.currentProcess()
+            if let expected {
+                try require(process == expected, "Процесс агента изменился. Обновите сведения о модеме.")
+            }
             var status = AgentInstallationStatus(); status.hash = BundledAgent.sha256
             status.running = true; status.startupReady = true
             return status

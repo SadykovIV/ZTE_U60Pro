@@ -1,7 +1,7 @@
-# ZTE Agent 2.12.0
+# ZTE Agent 2.13.0-preview.2
 
 This package runs on the **ZTE U60 Pro / MU5250 modem**, Linux ARM64, and matches
-**ZTE U60Pro Manager 1.32**. It includes the agent, web dashboard, eUICC runtime,
+**ZTE U60Pro Manager 1.32.1 (pre-release)**. It includes the agent, web dashboard, eUICC runtime,
 installation resources, licenses and SHA-256 checksums.
 
 It supports the existing modem controls with a single SIM, the stock dual-SIM
@@ -12,7 +12,10 @@ There is no automatic SIM remapping, network-SIM switching or fallback to a
 different card. Custom profile provisioning on the original ZTE chip is not
 implemented; an ordinary SIM does not store downloadable eSIM profiles.
 
-Update the VPN components to controller 1.7.0 in the desktop app to enable bulk deletion and subscription removal in the dashboard.
+Install the matching agent and dashboard together for **System → Capabilities**.
+The ten read-only checks cover available readings and installed components.
+Manager installs VPN components separately. Keep the verified controller 1.8.1
+if it is already present. The bundled 1.7.0 has no USB network selector.
 
 Use the matching desktop app's **Agent** page to install/update the permanent
 agent and dashboard. The existing service location `/data/zte-agent` is updated;
@@ -31,16 +34,9 @@ protocol-2 targets bind operations to the intended card. Enabling a profile
 also requires compatible firmware and an independently verified network-SIM
 selection before the shared radio cycle.
 
-Verify the included `SHA256SUMS` before deployment. The 1.29 B31 hardware run
-confirmed installation, replacement-internal EID/profile reads, physical-SIM
-HTTPS, operator-name rendering and startup after reboot. Internal LTE/5G
-registration returned after reboot; HTTP redirected to `unblock.t2.ru` and
-HTTPS remained unsuccessful, also observed before this update. The cause of
-the earlier temporary 3G registration was not established.
+Verify the included `SHA256SUMS` before deployment. Keep the dashboard
+(port 8080) and API (port 9090) on the trusted local network. The owner sets
+the password. Back up the modem before making changes.
 
-See `VERIFICATION.json` and the dated hardware report for the exact scope.
-Profile mutations, other firmware families and native Windows were not
-hardware-tested in this release. This is not a guarantee for all configurations.
-
-[Included 1.32 release notes](RELEASE-1.32.md).
-In the source tree, see `docs/UNIFIED-SIM.md` and `docs/ESIM-APP-CONTRACT.md`.
+[Included release notes in Russian and English](RELEASE-1.32.1.md) cover
+the B31 hardware checks, limitations and supported firmware.

@@ -25,6 +25,7 @@ const PERSIST_CONFIG_PATH: &str = "/data/local/tmp/usb_config.json";
 /// On first read we migrate the key out, so the two concerns are decoupled.
 const LEGACY_PERSIST_CONFIG_PATH: &str = "/data/local/tmp/wifi_config.json";
 const USB_DEFAULT_MODE_KEY: &str = "usb_default_mode";
+use crate::hardware::usb::cable_bridge;
 static USB_BUSY: AtomicBool = AtomicBool::new(false);
 struct SwitchGuard;
 impl SwitchGuard {
@@ -133,7 +134,7 @@ fn wait_for_usb_boot_ready(max: Duration) -> Result<(), String> {
             && Path::new(NCM_FUNC).exists()
             && Path::new(MASS_STORAGE_FUNC).exists();
         let controller_ready = first_udc_name().is_some() || read_trimmed(UDC_PATH).is_some();
-        let stock_bridged = bridge_members("br-lan")
+        let stock_bridged = bridge_members(cable_bridge())
             .iter()
             .any(|m| m == "ecm0" || m == "rndis0");
         configfs_ready
@@ -355,7 +356,8 @@ pub fn usb_status(_state: &AppState) -> (u16, Value) {
         Err(e) => return (503, json!({"ok": false, "error": e})),
     };
     let ncm_available = Path::new(NCM_FUNC).exists();
-    let bridge_members = bridge_members("br-lan");
+    let name = cable_bridge();
+    let bridge_members = bridge_members(name);
     let persisted = read_persisted_config();
     let default_mode = parse_usb_default_mode(&persisted).unwrap_or("ecm");
     payload.insert("active_mode".into(), json!(detect_active_usb_mode()));
@@ -409,7 +411,7 @@ pub fn usb_status(_state: &AppState) -> (u16, Value) {
     );
     payload.insert(
         "bridge".into(),
-        json!({"name": "br-lan", "members": bridge_members}),
+        json!({"name": name, "members": bridge_members}),
     );
     payload.insert(
         "interfaces".into(),
@@ -748,7 +750,7 @@ impl GadgetSnapshot {
             udc: udc.trim().into(),
             attributes,
             links,
-            bridge: checked_bridge_members("br-lan")?
+            bridge: checked_bridge_members(cable_bridge())?
                 .into_iter()
                 .filter(|s| is_usb_interface(s))
                 .collect(),
@@ -816,16 +818,16 @@ impl RestoreIo for RestoreHardware {
         unix_fs::symlink(target, path).map_err(|e| format!("restore {}: {e}", path.display()))
     }
     fn members(&self) -> Result<Vec<String>, String> {
-        checked_bridge_members("br-lan")
+        checked_bridge_members(cable_bridge())
     }
     fn remove_member(&self, member: &str) -> Result<(), String> {
-        remove_bridge_member("br-lan", member)
+        remove_bridge_member(cable_bridge(), member)
     }
     fn restore_member(&self, member: &str) -> Result<(), String> {
         wait_for_interface(member, Duration::from_secs(10))
             .ok_or_else(|| format!("restore interface {member} did not appear"))?;
         run_command("ifconfig", &[member, "up"])?;
-        add_bridge_member("br-lan", member)
+        add_bridge_member(cable_bridge(), member)
     }
 }
 
@@ -895,7 +897,7 @@ fn switch_to_ncm_now() -> Result<(), String> {
     let ifname = wait_for_ncm_interface(Duration::from_secs(10))
         .ok_or_else(|| "NCM interface did not appear after binding".to_string())?;
     run_command("ifconfig", &[&ifname, "up"])?;
-    add_bridge_member("br-lan", &ifname)?;
+    add_bridge_member(cable_bridge(), &ifname)?;
     Ok(())
 }
 
@@ -907,7 +909,7 @@ fn switch_to_ecm_now() -> Result<(), String> {
     let ncm_ifaces = ncm_bridge_candidates();
 
     for ifname in &ncm_ifaces {
-        remove_bridge_member("br-lan", ifname)?;
+        remove_bridge_member(cable_bridge(), ifname)?;
     }
 
     fs::write(UDC_PATH, "").map_err(|e| format!("unbind UDC: {e}"))?;
@@ -937,9 +939,9 @@ fn switch_to_ecm_now() -> Result<(), String> {
     wait_for_interface("ecm0", Duration::from_secs(10))
         .ok_or_else(|| "ECM interface did not appear after binding".to_string())?;
     run_command("ifconfig", &["ecm0", "up"])?;
-    add_bridge_member("br-lan", "ecm0")?;
+    add_bridge_member(cable_bridge(), "ecm0")?;
     for ifname in ncm_ifaces {
-        remove_bridge_member("br-lan", &ifname)?;
+        remove_bridge_member(cable_bridge(), &ifname)?;
     }
     Ok(())
 }

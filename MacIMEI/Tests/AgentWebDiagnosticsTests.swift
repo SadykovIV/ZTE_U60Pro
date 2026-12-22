@@ -27,6 +27,18 @@ import Foundation
             try check(status.loopback.available && !status.computer.available && status.warning != nil, "PC failure stays separate from working modem: " + code)
             try check(status.log.contains("computer=" + code), "Log retains machine-readable failure " + code)
         }
+        for (code, lan, second, attempts) in [("timeout","200","200",2), ("timeout","200","timeout",2),
+                                                ("timeout","503","200",1), ("401","200","200",1), ("302","200","200",1)] {
+            var calls = 0
+            let status = AgentWebDiagnostics.collect(host: "192.168.0.1", remote: { _ in
+                "AGENT_WEB loopback 200 yes\nAGENT_WEB lan \(lan) yes\n"
+            }, http: { _ in
+                calls += 1
+                return .init(code: calls == 1 ? code : second, isHTML: true)
+            })
+            try check(calls == attempts && status.computer.code == (attempts == 2 ? second : code),
+                      "Bounded computer retry for \(code) with LAN \(lan) and follow-up \(second)")
+        }
         let wrongType = AgentWebObservation(code: "200", isHTML: false)
         try check(!wrongType.available, "HTTP200 JSON cannot certify HTML panel")
         try check(wrongType.display({ $0 == "ответ не HTML" ? "response is not HTML" : $0 }) == "HTTP 200 · response is not HTML", "Dynamic HTTP suffix localizes independently")

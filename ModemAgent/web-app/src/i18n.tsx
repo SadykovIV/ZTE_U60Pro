@@ -13,7 +13,7 @@ function useLocaleValue() {
   }, [])
   useEffect(() => {
     document.documentElement.lang = locale
-    document.title = translate('U60 Pro — modem dashboard', {}, locale)
+    document.title = translate('Modem dashboard', {}, locale)
   }, [locale])
   return useMemo(() => ({
     locale, setLocale,

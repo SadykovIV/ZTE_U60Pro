@@ -56,6 +56,7 @@ enum StudioPage: String, CaseIterable, Identifiable {
 enum ModemSection: String, CaseIterable, Identifiable {
     case overview = "Об устройстве"
     case memory = "Память"
+    case capabilities = "Возможности"
     var id: String { rawValue }
 }
 enum PreparationSection: String, CaseIterable, Identifiable {
@@ -88,6 +89,7 @@ struct ContentView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var verifiedCatalog = CommandLine.arguments.contains("--esim-ui-fixture") ? VerifiedCatalogStore(cacheURL: FileManager.default.temporaryDirectory.appendingPathComponent("zte-esim-catalog-" + UUID().uuidString)) : VerifiedCatalogStore.shared
     @StudioState var page: StudioPage = CommandLine.arguments.contains("--esim-ui-fixture") ? .esim : .preparation
+    @StudioState var capabilityFilter = "all"
     @StudioState var modemSection: ModemSection = .overview
     @StudioState var preparationSection: PreparationSection = .connection
     @StudioState var connectionMethodsExpanded = false
@@ -214,7 +216,7 @@ struct ContentView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(StudioStyle.secondary)
                 Rectangle().fill(StudioStyle.line).frame(height: 1).padding(.vertical, 4)
-                Text(L10n.text("U60 Pro / MU5250"))
+                Text(model.modemInformation?.model ?? model.channelSummary?.model ?? L10n.text("Модель не определена", "Model unknown")).lineLimit(1)
                     .font(.system(size: 11, weight: .medium))
                 HStack {
                     Text(L10n.text("Проверки компонентов"))
@@ -297,7 +299,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder var connectionSectionNotice: some View {
-        if page != .preparation || (preparationSection != .connection && preparationSection != .diagnostics) {
+        if page != .modem && (page != .preparation || (preparationSection != .connection && preparationSection != .diagnostics)) {
             if !model.connected {
                 StudioNote(symbol: "cable.connector", text: "Нет подключения. Откройте «Подготовку модема» и подключитесь по SSH.")
             }
@@ -314,7 +316,7 @@ struct ContentView: View {
     var pageRefreshSections: [ConnectionOverviewSection] {
         let sections: [ConnectionOverviewSection]
         switch page {
-        case .modem: sections = [.information]
+        case .modem: sections = modemSection == .capabilities ? [] : [.information]
         case .display: sections = [] // The launcher has its own detailed error.
         case .vpn: sections = []
         case .ttl: sections = model.ttlStatus == nil ? [.ttl] : []
@@ -345,6 +347,7 @@ struct ContentView: View {
             switch modemSection {
             case .overview: modemOverview
             case .memory: memoryPage
+            case .capabilities: capabilitiesPage
             }
         }
     }
@@ -356,10 +359,10 @@ struct ContentView: View {
                     Text(L10n.text("Сведения о подключённом устройстве")).font(.system(size: 18, weight: .semibold))
                     Text(L10n.text("Подключитесь по SSH и нажмите «Обновить», чтобы прочитать сведения о модеме.", "Connect over SSH and click Refresh to read modem information."))
                         .font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
-                    Button(L10n.text("Перейти к подготовке")) { page = .preparation }.buttonStyle(StudioButtonStyle())
+                    Button(L10n.text("Перейти к подготовке")) { preparationSection = .connection; page = .preparation }.buttonStyle(StudioButtonStyle())
                 }
             }
-            modemInformationCards
+            if model.connected { modemInformationCards }
         }
     }
 
@@ -389,13 +392,13 @@ struct ContentView: View {
                 Label(L10n.text("Параметры подключения"), systemImage: "wifi.router")
                     .font(.system(size: 16, weight: .semibold))
                 Spacer()
-                Text(L10n.text("MU5250 / U60 Pro")).font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
+                Text(model.channelSummary?.fields["architecture"] ?? "SSH").font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
             }
             HStack(alignment: .bottom, spacing: 14) {
                 StudioField(label: "АДРЕС МОДЕМА", placeholder: "192.168.0.1", text: Binding(get: { model.host }, set: { model.editConnectionHost($0) }))
                 StudioField(label: "SSH-ПОРТ", placeholder: "2222", text: Binding(get: { model.port }, set: { model.editConnectionPort($0) }))
                     .frame(width: 100)
-            }.disabled(model.busy)
+            }.disabled(model.busy || model.terminalActive)
             Text(L10n.text("Совместимость определяется автоматически для каждого компонента. Если проверка не пройдена, откройте «Диагностика» и соберите данные для адаптации прошивки.", "Compatibility is checked automatically for each component. If a check fails, open Diagnostics and collect firmware adaptation data."))
                 .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary).fixedSize(horizontal: false, vertical: true)
             DisclosureGroup(L10n.text("Первоначальная подготовка SSH"), isExpanded: $preparationCredentialsExpanded) {
@@ -422,7 +425,7 @@ struct ContentView: View {
                         .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary).fixedSize(horizontal: false, vertical: true)
                     pathSetting(label: "ПРИВАТНЫЙ SSH-КЛЮЧ", placeholder: "Путь к id_ed25519", text: Binding(get: { model.keyPath }, set: { model.editConnectionKeyPath($0) }), action: model.chooseKey)
                     pathSetting(label: "ИЗВЕСТНЫЕ SSH-ХОСТЫ", placeholder: "Путь к known_hosts", text: Binding(get: { model.knownHostsPath }, set: { model.editConnectionKnownHostsPath($0) }), action: model.chooseKnownHosts)
-                }.padding(.top, 10).disabled(model.busy)
+                }.padding(.top, 10).disabled(model.busy || model.terminalActive)
             } label: {
                 Label(L10n.text("Параметры SSH"), systemImage: "key.horizontal")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(StudioStyle.secondary)
@@ -793,7 +796,9 @@ struct ContentView: View {
                     .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .center, spacing: 16) {
-                    Text(L10n.text("Настройки изменятся только после нажатия «Применить». Отключённое направление сохраняет обычное поведение TTL."))
+                    Text(L10n.text(model.pendingOperation || model.diagnosticADBPending
+                        ? "TTL можно проверить. Для изменения завершите текущую операцию с модемом."
+                        : "Настройки изменятся только после нажатия «Применить». Отключённое направление сохраняет обычное поведение TTL."))
                         .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)

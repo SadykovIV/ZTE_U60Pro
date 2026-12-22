@@ -27,6 +27,12 @@ try{
   Check(shell.Commands.All(x=>!x.Contains("mmc")&&!x.Contains("diag-router")&&!x.Contains("modem.b16")&&!x.Contains("zte-imei-app.lock")),"no unrelated identity/global-lock commands");
   Check(service.Logs.All(x=>!x.Contains(boot)&&!x.Contains("999999")),"journal excludes identifiers");
  }
+ foreach(var nonRoot in new[]{true,false}){
+  var shell=new SshTransport(ordinary);var service=new WindowsModemService(directory,shell);
+  if(nonRoot) service.SelectNonRoot(); else service.TargetMatches=false;
+  await Reject(service,new(){Operation="list",Target=EsimTargets.Removable},"untrusted session");
+  Check(shell.StageCalls==0&&shell.PrivateCalls==0&&shell.BootReads==0,"rejected before upload");
+ }
  var goodShell=new SshTransport(Euicc(empty));var good=new WindowsModemService(directory,goodShell);
  var observed=await good.RunEsimAsync(new(){Operation="list", Target=EsimTargets.Removable},null); Check(observed.Snapshot?.Eid==empty.Eid&&observed.Snapshot.Profiles.Count==0,"eUICC list without certificate bundle");
  var changed=new SshTransport(ordinary){AfterBoot="11111111-1111-1111-1111-111111111111"};await Reject(new(directory,changed),new(){Operation="list", Target=EsimTargets.Removable},"changed boot refuses accepted result","identity_changed");Check(changed.CleanupCalls==1,"changed boot still cleans stage");
@@ -49,7 +55,15 @@ namespace ZteImeiStudio.Windows{
   public List<string> Logs=[];private void Log(string level,string message)=>Logs.Add(message);
   public WindowsModemService(string resources,SshTransport shell){_resources=resources;_ssh=shell;}
   public void ChangeTarget()=>_host="192.0.2.2";
-  private sealed record Snapshot(bool IsConnected,string ConnectionMode);
+  private sealed record Snapshot(bool IsConnected,string ConnectionMode,bool? IsRoot=true);
+  public bool TargetMatches { get; set; } = true;
+  public void SelectNonRoot() => _snapshot = _snapshot with { IsRoot = false };
+  private Task VerifySelectedSshAsync(CancellationToken ct)
+  {
+      ct.ThrowIfCancellationRequested();
+      if (!TargetMatches) throw new EsimException("target_mismatch");
+      return Task.CompletedTask;
+  }
   private sealed class Privacy{public void Remember(IEnumerable<string?> values){}}
  }
 }

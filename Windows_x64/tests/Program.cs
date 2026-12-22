@@ -251,6 +251,9 @@ finally { Directory.Delete(tempRoot, recursive: true); }
 await ImeiReadTests.RunAsync();
 Console.WriteLine("ALL SYNTHETIC CHECKS PASSED");
 
+const string previousAgent212 = "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf";
+Check(AgentPackage.VersionForHash(previousAgent212) == "2.12.0" && AgentPackage.SupportedUpgradeHashes.Contains(previousAgent212),
+    "Installed 2.12.0 remains recognized and eligible for the supported upgrade path");
 Check(AgentPackage.VersionForHash(AgentPackage.LegacyPublicSha256) == "2.8.0" && AgentPackage.SupportsVpn(AgentPackage.LegacyPublicSha256), "Previous public agent 2.8.0 remains recognized");
 Reject(() => BackupPatch.Prepare(encrypted, imei, ""), "Low-level backup codec still requires an explicit suffix");
 

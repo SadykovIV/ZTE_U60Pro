@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the actual revision-12 shell with a private, mechanical namespace map.
+"""Execute the bundled discovery shell with a private, mechanical namespace map.
 
 No device, service, network, APDU or installed component is invoked. Fake tools
 record all requests and return synthetic private fields to check projection.
@@ -513,9 +513,43 @@ class ComponentProbes(unittest.TestCase):
         expected_backup={**old_backup,'command':old_backup['command'].replace('/data/zte-imei-ttl','/data/zte-vpn/catalog.json /data/zte-imei-ttl',1)}
         self.assertEqual(next(x for x in s['probes'] if x['id']=='backup-layout'),expected_backup)
         released=json.loads(subprocess.check_output(['git','show','f7333706cd810da30636f289af2ca2cb1ebc3800:MacIMEI/Resources/FirmwareResearch/probes.json'],cwd=REPO))
-        # The B27 component profile must not widen older firmware contracts or
-        # grant unrelated DIAG/raw-backup capabilities.
-        previous_features=json.loads(json.dumps(s['features']))
+        # Compare the revision 16 network changes with the release immediately
+        # before them. Keep the existing B27 regression against its own baseline.
+        prior=json.loads(subprocess.check_output(['git','show','v1.31:MacIMEI/Resources/FirmwareResearch/probes.json'],cwd=REPO))
+        self.assertEqual(prior['revision'],15)
+        self.assertEqual(s['probes'],prior['probes'])
+        # Revision 17 only makes the system backup helper's existing lock mandatory
+        # on Windows as well. The network contract is compared independently.
+        previous=json.loads(subprocess.check_output(['git','show','v1.32:MacIMEI/Resources/FirmwareResearch/probes.json'],cwd=REPO))
+        self.assertEqual(previous['revision'],16)
+        expected=json.loads(json.dumps(previous))
+        expected['revision']=17
+        backup=next(f for f in expected['features'] if f['id']=='full-backup')
+        lock=next(r for r in backup['requirements'] if r['fact']=='tool_flock')
+        self.assertEqual(lock.pop('platforms'),['macos'])
+        self.assertEqual(s,expected)
+        current={item['id']:item for item in previous['features']}
+        older={item['id']:item for item in prior['features']}
+        self.assertEqual(current.keys(),older.keys())
+        self.assertEqual({key for key in current if current[key]!=older[key]}, {'ttl','vpn'})
+        self.assertEqual({key for key in current if 'b29' in current[key]['profiles']}, {'ttl','vpn'})
+        for key in ('ttl','vpn'):
+            self.assertEqual(current[key]['profiles'],older[key]['profiles']+['b29'])
+        def ipa(feature):
+            return [(r['fact'],r['equals'],r.get('profiles')) for r in feature['requirements'] if r['probe']=='ipa-runtime']
+        self.assertEqual(ipa(current['vpn']),ipa(current['ttl']))
+        self.assertEqual(len(ipa(current['vpn'])),4)
+        self.assertEqual([r['fact'] for r in current['ttl']['requirements'] if r.get('profiles')==['b29']],['mdm_sha256'])
+        # Removing only the new requirements must give the exact previous contract.
+        for key in ('ttl','vpn'):
+            normalized=json.loads(json.dumps(current[key]))
+            normalized['profiles'].remove('b29')
+            normalized['requirements']=[r for r in normalized['requirements']
+                                        if r.get('profiles')!=['b29'] and not (key=='vpn' and r['probe']=='ipa-runtime')]
+            for requirement in normalized['requirements']:
+                if 'b29' in requirement.get('profiles',[]): requirement['profiles'].remove('b29')
+            self.assertEqual(normalized,older[key])
+        previous_features=prior['features']
         for feature in previous_features:
             if feature['id'] in ('ttl','vpn','physical-euicc'):
                 self.assertIn('b27',feature['profiles'])
@@ -531,7 +565,7 @@ class ComponentProbes(unittest.TestCase):
                 self.assertEqual(feature['limitations'],next(f['limitations'] for f in unified['features'] if f['id']=='physical-euicc'))
                 feature['limitations']=next(f['limitations'] for f in released['features'] if f['id']=='physical-euicc')
         self.assertEqual(previous_features,released['features'])
-        self.assertEqual(s['revision'],15);self.assertEqual(len(s['probes']),58)
+        self.assertEqual(s['revision'],17);self.assertEqual(len(s['probes']),58)
         self.assertLessEqual(len(s['probes']),64);self.assertEqual(len({p['id'] for p in s['probes']}),58)
         self.assertEqual(len({o['id'] for o in s['observations']}),len(s['observations']))
         for p in s['probes']:

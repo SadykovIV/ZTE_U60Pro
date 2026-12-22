@@ -114,7 +114,23 @@ def synchronize_agent_access_registry(root, check=False):
         manifest['access-services.sh'] = sha(script)
         (folder / 'SHA256.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
+def check_hardware_catalog():
+    # Keep the separate management pin aligned with the controller that
+    # actually implements cable_status. Never infer support from a version.
+    sources = [
+        ('ModemAgent/agent/src/vpn.rs', r'const CABLE_HELPER: &str = '),
+        ('MacIMEI/Sources/VPNSettings.swift', r'static let cableHelperHash = '),
+        ('Windows_x64/src/Features/VpnFeatures.cs', r'const string VpnCableHelperHash = '),
+    ]
+    pins = [re.findall(prefix + r'"([a-f0-9]{64})"', (ROOT / path).read_text()) for path, prefix in sources]
+    _, status = swift_hash_registry((ROOT / sources[1][0]).read_text(), 'helperHash', 'supportedStatusHashes')
+    if len(pins[0]) != 1 or any(values != pins[0] for values in pins) or pins[0][0] not in status:
+        raise ValueError('VPN cable controller pins differ or are missing from the status registry')
+    subprocess.run([sys.executable, ROOT / "tools/generate_hardware_catalog.py", "--check"], check=True)
+
+
 def main():
+    check_hardware_catalog()
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true', help='Verify mirrored resources and compiled pins without edits')
     args = parser.parse_args()

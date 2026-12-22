@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     private Button? _chooseCustomAgentButton, _installCustomAgentButton;
     private string CustomAgentContext() => string.Join('\n', Get("host"), _service.GetConnectionSettings().Port.ToString(System.Globalization.CultureInfo.InvariantCulture), Get("username"), Get("key_path"), Get("known_hosts_path"));
     private bool CanChooseCustomAgent() => !_busy && _terminal?.IsConnected != true && !_terminalOpening;
-    private bool CanInstallCustomAgent() => CanChooseCustomAgent() && _snapshot?.IsConnected == true &&
+    private bool CanInstallCustomAgent() => CanChooseCustomAgent() && CurrentSsh && _snapshot is { IsRoot: not false } &&
         _snapshot.ConnectionMode == "SSH" && CustomAgentConnectionMatches() && _customAgent is not null && _customAgentContext == CustomAgentContext();
 
     private bool CustomAgentConnectionMatches()

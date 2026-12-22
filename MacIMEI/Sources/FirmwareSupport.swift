@@ -278,6 +278,7 @@ final class FirmwareSupportCollector {
             let specification = try ResearchSpecification.load(resources)
             let collector = FirmwareResearchCollector(specification: specification, connection: connection, mode: .ssh,
                 resources: resources, cancellation: researchToken, expectedCID: beforeProof.cid, secrets: secrets, timeLimit: nil)
+            collector.selectedSSHProof = beforeProof
             research = collector.collect(context: ["appVersion": DiagnosticsContext.version, "platform": "macos",
                 "purpose": "firmware-adaptation", "probeSpecificationSHA256": ResearchSpecification.expectedSHA256,
                 "writePermissionGrantedByResearch": "false"]) { [update] partial, progress in
@@ -402,12 +403,7 @@ final class FirmwareSupportCollector {
         let message = "Исследование не подтвердило выбранный SSH-сеанс; архив не сохранён"
         try require(report.transport == "ssh" && report.continuityVerified == true &&
                     ["complete", "partial"].contains(report.outcome) && report.authorization == "none", message)
-        for (key, value) in [("uid", proof.uid), ("architecture", proof.architecture)] {
-            if let value { try require(report.binding[key] == value, message) }
-        }
-        for (key, value) in [("cid", proof.cid), ("boot", proof.bootID)] {
-            if let value { try require(report.binding[key] == digest(Data((value + "\n").utf8)), message) }
-        }
+        try require(proof.matchesResearchBinding(report.binding), message)
     }
 
     static func elfMetadata(_ data: Data) -> [String: String] {

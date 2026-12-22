@@ -288,6 +288,9 @@ struct VPNInspection: Sendable {
     var missingCapabilities: [String]
     var ssclashInstalled: Bool
     var helperReady: Bool = false
+    var cable: VPNCableState?
+    var usesCableController: Bool = false
+    var canInstallController: Bool { !helperReady && !usesCableController }
     var agentReady: Bool = false
     var dashboardReady: Bool = false
     var launcherReady: Bool = false
@@ -328,12 +331,16 @@ final class VPNSettingsManager {
     static let root = "/data/zte-vpn"
     static let launcherHash = "bf5dc15f51eb4fc6a2da8e8ab1b3f4de2aa3aa64087d50e69419df4d895194cf"
     static let agentHash = BundledAgent.sha256
-    static let dashboardIndexHash = "50bf2f244f038ba7fb0cd7b0d9146d3a1c971c7791725c474bfd07c78f42c205"
+    static let dashboardIndexHash = "f1a52523969ba55f54b01562ab82f3e57fa6390e9792cc54033cd04c4d3d4a9a"
     static let helperHash = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244"
-    // Exact previously shipped controllers may serve read-only status before upgrade.
-    // Mutations continue to require the current controller hash.
+    // 1.8.1 implements the same VPN request contract plus cable_status.
+    // It verifies its own runtime files. Never replace it with bundled 1.7.0.
+    static let cableHelperHash = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510"
+    static let managedHashes: Set<String> = [helperHash, cableHelperHash]
+    // Older builds are restricted to status.
     static let supportedStatusHashes: Set<String> = [
         helperHash,
+        "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510", // 1.8.1 cable controller
         "fb6a965a016953e6b0be10983045f9c1df1dc80a3cc19a69db8e0311728919e7",
         "b29d2c2b91fa9d4e5c659473728c13577e8b1a8cae4447231be31ba382511776",
         "dbe5027504366f24bf9da3e3fc7605027aae375018a365d17645c239d096ab31",
@@ -509,10 +516,19 @@ final class VPNSettingsManager {
         var status = VPNStatus()
         if lines.contains("UPGRADE_PENDING") || (!readControllerStatus && lines.contains("VPN")) { status.installed = true }
         else if lines.contains("VPN") { status = try request(["action": "status"]) }
+        let cableController = lines.contains("HELPER:" + Self.cableHelperHash)
+        let ready = status.installed && lines.contains("HELPER_LAYOUT_READY") && !lines.contains("UPGRADE_PENDING")
         return VPNInspection(status: status,
             missingCapabilities: lines.filter { $0.hasPrefix("MISSING:") }.map { String($0.dropFirst(8)) },
             ssclashInstalled: lines.contains("SSCLASH"),
-            helperReady: lines.contains("HELPER:" + Self.helperHash) && lines.contains("HELPER_LAYOUT_READY") && !lines.contains("UPGRADE_PENDING"))
+            helperReady: ready && (cableController || lines.contains("HELPER:" + Self.helperHash)),
+            cable: cableController && readControllerStatus && !lines.contains("UPGRADE_PENDING") ? readCable() : nil,
+            usesCableController: cableController)
+    }
+    private func readCable() -> VPNCableState {
+        // A failed optional read must not erase the verified profile list.
+        guard let payload = try? requestPayload(["action": "cable_status"]) else { return .unknown }
+        return VPNCableState.decode(payload)
     }
     func request(_ value: [String: Any], expectedTarget: (Identity, String)? = nil) throws -> VPNStatus {
         let payload = try requestPayload(value, expectedTarget: expectedTarget)
@@ -551,7 +567,12 @@ final class VPNSettingsManager {
         let data = try JSONSerialization.data(withJSONObject: value)
         try require(data.count <= 32 * 1024 * 1024, "Запрос VPN превышает 32 МиБ.")
         if value["action"] as? String == "save_ikev2" { try require(data.count <= 256 * 1024, Self.message("VPN_REQUEST_TOO_LARGE")) }
-        let accepted = value["action"] as? String == "status" ? Self.supportedStatusHashes.sorted().joined(separator: "|") : Self.helperHash
+        let accepted: String
+        switch value["action"] as? String {
+        case "status": accepted = Self.supportedStatusHashes.sorted().joined(separator: "|")
+        case "cable_status": accepted = Self.cableHelperHash
+        default: accepted = Self.managedHashes.sorted().joined(separator: "|")
+        }
         let targetGuard = expectedTarget.map { target in
             "test \"$(cat /sys/block/mmcblk0/device/cid)\" = " + shellQuote(target.0.cid) + "; test \"$(cat /proc/sys/kernel/random/boot_id)\" = " + shellQuote(target.1) + "; "
         } ?? ""
@@ -599,6 +620,7 @@ final class VPNSettingsManager {
         try require(current.0 == target.0 && current.1 == target.1, "Модем изменился или перезагрузился. Обновите состояние VPN.")
         try operation.verify(before: result.status, after: after)
         result.status = after
+        if result.usesCableController { result.cable = readCable() }
         return result
     }
 
@@ -619,6 +641,7 @@ final class VPNSettingsManager {
             try require(after.ssid2G == configuration.ssid && after.ssid5G == configuration.ssid && after.actualSSID == configuration.ssid, "SSID на модеме не совпал с сохранёнными настройками. Обновите состояние VPN.")
         }
         var result = before; result.status = after
+        if result.usesCableController { result.cable = readCable() }
         return result
     }
 
@@ -626,6 +649,7 @@ final class VPNSettingsManager {
         // The pinned upgrade script checks old controller hashes and layout.
         // An old status implementation must not block its own explicit upgrade.
         let before = try inspect(readControllerStatus: false)
+        try require(!before.usesCableController, "На модеме установлен контроллер VPN с поддержкой USB. Замена на предыдущую версию заблокирована.")
         try require(before.missingCapabilities.isEmpty, "В прошивке отсутствуют необходимые компоненты: " + before.missingCapabilities.joined(separator: ", "))
         try engine.acquireRemoteLock()
         if before.status.installed {

@@ -9,6 +9,7 @@ private func rejects(_ body: () throws -> Void) throws {
 private final class FakeRemote: RemoteTransport {
     let cid = String(repeating: "a", count: 32), boot = "11111111-2222-3333-4444-555555555555"
     var calls = [String](), uploaded = [String: Data](), identities = 0, dashboardCalls = 0, preflightCalls = 0, managerCalls = 0
+    var proofs = 0, drift = false
     var failPreflight = false, oldAgent = false, agentSSHUnknown = false
     var changeAt = 0, badUpload = false, badReceipt = false, failDashboard = false, sshLost = false
     var firmware = ModemEngine.firmwareHash, router = ModemEngine.routerHash
@@ -31,7 +32,15 @@ private final class FakeRemote: RemoteTransport {
             let wrong = badUpload && path.contains("zte-dashboard-stage-")
             return output((wrong ? String(repeating: "0", count: 64) : digest(bytes)) + "  " + path)
         }
-        if command.contains("/manager.sh' status") {
+        if command == SSHReadProof.quickCommand {
+            return output("ZTE_SSH_READ_V1\n0\nLinux\naarch64\n" + cid + "\n" + boot + "\n?\n?\n")
+        }
+        if command == AccessAgentProcessProof.command() {
+            proofs += 1
+            let pid = drift && proofs > 1 ? "6" : "5"
+            return output("AGENT_ACCESS_READY " + pid + " 42 " + BundledAgent.sha256 + " " + BundledAgent.sha256 + "\n")
+        }
+        if command.contains("/manager.sh' status") || command == "unset ZTE_AGENT_TEST_ROOT; sh -s -- status" {
             managerCalls += 1
             if firstAgentAbsent {
                 return output("AGENT_SHA " + (installed ? BundledAgent.sha256 : "absent") + "\nAGENT_STARTUP yes\n" + (installed ? "AGENT_RUNNING yes\n" : ""))
@@ -75,6 +84,28 @@ private final class FakeRemote: RemoteTransport {
                 let manager = AgentInstallationManager(engine: engine)
                 _ = try custom ? manager.install(candidate) : manager.installBundled(candidate)
             }
+        }
+        func refresh(_ remote: FakeRemote, pending: Bool = false) throws -> Bool {
+            let engine = try ModemEngine(root: base.appendingPathComponent(UUID().uuidString), resources: resources,
+                connection: Connection(host: "192.0.2.1", port: "2222", keyPath: "/fixture/key", knownHostsPath: "/fixture/known_hosts"), transport: remote)
+            if pending { try savePrivate(Data(), engine.root.appendingPathComponent("core-replacement-pending.json")) }
+            return try engine.locked { try AgentInstallationManager(engine: engine).refreshDashboardIfCurrent() }
+        }
+        try test("a healthy current agent refreshes only the dashboard and keeps the same process") {
+            let r = FakeRemote()
+            try check(try refresh(r) && r.proofs == 3 && r.dashboardCalls == 1 && r.installs == 0, "Panel refresh")
+            try check(!r.calls.contains { $0.contains("setup-agent.sh") || $0.contains("agent.bin") }, "Core installer touched")
+        }
+        try test("previous agents and recovery journals use the established replacement path") {
+            let r = FakeRemote(); r.oldAgent = true
+            try check(try !refresh(r) && r.uploaded.isEmpty, "Unexpected upload")
+            let pending = FakeRemote()
+            try check(try !refresh(pending, pending: true) && pending.calls.isEmpty, "Journal bypass")
+        }
+        try test("a process change during panel preflight stops before commit") {
+            let r = FakeRemote(); r.drift = true
+            try rejects { _ = try refresh(r) }
+            try check(r.dashboardCalls == 0 && r.installs == 0, "Process drift ignored")
         }
         try test("failed readonly dashboard preflight precedes agent installation") {
             let r = FakeRemote(); r.failPreflight = true

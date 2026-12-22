@@ -84,7 +84,9 @@ class BootstrapSnapshotTests(unittest.TestCase):
     def test_extracted_archive_can_run_build_pin_tests_without_checkout(self):
         project = Path(__file__).resolve().parents[2]
         self.path.write_bytes(self.baseline)
-        inputs = ['tools/build.py', 'tools/test_build_pins.py', 'tools/check_cleanup_compatibility.py',
+        inputs = ['tools/generate_hardware_catalog.py', 'ModemAgent/hardware/catalog.json',
+                  'ModemAgent/agent/src/hardware/catalog.rs', 'ModemAgent/web-app/src/data/capabilityIds.ts',
+                  'MacIMEI/Resources/DeviceBackups/reader.sh', 'tools/build.py', 'tools/test_build_pins.py', 'tools/check_cleanup_compatibility.py',
                   'ModemAgent/launcher/tests/test_esim_model.py', 'ModemAgent/launcher/tests/test_ui_interaction.py',
                   'ModemAgent/launcher/tests/test_network_name.py', 'tools/removable-euicc/device/src/target.rs',
                   'tools/removable-euicc/device/tests/stdio_headers.rs', 'docs/UNIFIED-SIM.md',
@@ -116,6 +118,10 @@ class BootstrapSnapshotTests(unittest.TestCase):
             for name in inputs:
                 self.assertEqual(archive.extractfile(name).read(), (project / name).read_bytes())
             archive.extractall(extracted, filter='data')
+        result = subprocess.run([sys.executable, 'tools/generate_hardware_catalog.py', '--check', '--agent-only'],
+                                cwd=extracted, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('verified (2 bindings)', result.stdout)
         result = subprocess.run([sys.executable, 'tools/test_build_pins.py'], cwd=extracted,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -138,6 +144,10 @@ class AgentUpgradeRetentionTests(unittest.TestCase):
         self.historical = '2' * 64
         self.custom = 'f' * 64
         self.swift = self.root / 'MacIMEI/Sources/BundledAgent.swift'
+        # Synthetic packaging fixtures contain no hardware catalog or probe plans.
+        check = patch.object(sync, 'check_hardware_catalog')
+        check.start()
+        self.addCleanup(check.stop)
         self.cs = self.win / 'src/Core/AgentPackage.cs'
         self.put(self.swift, 'enum BundledAgent {\n    static let version = "1.0.0"\n    static let sha256 = "' + self.first + '"\n    static let dashboardInstallerSHA256 = "' + self.historical + '"\n    static let supportedUpgradeHashes: Set<String> = [sha256,\n        "' + self.historical + '" // reviewed fixture release\n    ]\n}\n')
         self.put(self.cs, 'public static class AgentPackage {\n    public const string Version = "1.0.0";\n    public const string Sha256 = "' + self.first + '";\n    public static readonly IReadOnlySet<string> SupportedUpgradeHashes = new[] { Sha256,\n        "' + self.historical + '",\n    }.ToFrozenSet(StringComparer.Ordinal);\n}\n')

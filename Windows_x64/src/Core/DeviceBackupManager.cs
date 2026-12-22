@@ -19,19 +19,14 @@ public sealed record DeviceBackupManifest(int Schema, string Id, DateTimeOffset 
 public sealed class DeviceBackupManager(SshTransport shell, DeviceFeatureService features,
     string storageRoot)
 {
-    internal static bool SupportsModemImage(string hash) => hash is ImeiEngine.FirmwareHash or
-        "5a4489882538b5ab1d3e0049371f1b620d28d262a429923299b4f2626d40d478" or
-        "c57e063d390983229dfc53aa87380b3d4655ee8daa1c748e1a032ac90cd0df81";
+    internal static bool SupportsModemImage(string hash) => StorageHardwareAdapter.SupportsImage(hash);
 
     private const long Limit = 16L * 1024 * 1024 * 1024;
     private const long Reserve = 64L * 1024 * 1024;
     private string Root => Path.Combine(storageRoot, "DeviceBackups");
     private static readonly (string Name,string Mode,string Argument,string Source,long? ExactSize)[] Files =
     [
-        ("modemst1.bin","partition","modemst1","/dev/mmcblk0p8",4_194_304),
-        ("modemst2.bin","partition","modemst2","/dev/mmcblk0p9",4_194_304),
-        ("fsg.bin","partition","fsg","/dev/mmcblk0p10",4_194_304),
-        ("persist.bin","partition","persist","/dev/mmcblk0p56",8_388_608),
+        .. StorageHardwareAdapter.Partitions,
         ("user-data.tar","userData","userData","/data",null),
         ("configuration.tar","configuration","configuration","/etc + selected /data settings",null),
     ];

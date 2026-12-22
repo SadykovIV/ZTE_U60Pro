@@ -314,6 +314,7 @@ STATE = {
     "ttl": {"schema_version": 2, "state": "configured", "outbound": 64, "inbound_inc": 1, "capability": "supported", "verification": "unverified", "persistence": "boot"},
     "wifi": wifi_defaults(),
     "usb": usb_defaults(),
+    "cable": {"network": "lan", "can_enable": True, "attached": True, "reason": ""},
     "dns": {
         "prefer_dns_manual": "1.1.1.1", "standby_dns_manual": "1.0.0.1",
         "ipv6_wan_prefer_dns_manual": "2606:4700:4700::1111",
@@ -398,6 +399,13 @@ def put_powerbank(body):
     return {"status": "ok"}
 
 
+def put_cable(body):
+    if not isinstance(body, dict) or set(body) != {"guest"} or not isinstance(body["guest"], bool):
+        raise ValueError("VPN_INVALID_REQUEST")
+    STATE["cable"]["network"] = "guest" if body["guest"] else "lan"
+    return STATE["cable"]
+
+
 def merge_into(slot):
     def handler(body):
         STATE[slot].update(
@@ -414,13 +422,34 @@ ROUTES_PUT = {
     "/api/usb/mode": put_usb_mode,
     "/api/usb/default": put_usb_default,
     "/api/usb/powerbank": put_powerbank,
+    "/api/router/cable": put_cable,
     "/api/router/dns": merge_into("dns"),
     "/api/router/lan": merge_into("lan"),
     "/api/router/apn/mode": merge_into("apn_mode"),
 }
 
 
+def capabilities():
+    findings = [(key, "prerequisites_met", "observed") for key in
+                ("memory", "battery", "firmware", "signal", "wan")]
+    findings.extend([
+        ("thermal", "unknown", "no_sample"),
+        ("vpn", "prerequisites_met", "verified"),
+        ("ttl", "blocked", "missing"),
+        ("launcher", "prerequisites_met", "verified"),
+        ("esim", "unknown", "card_check"),
+    ])
+    return {"schema": 1, "scope": "agent", "agent_version": "2.13.0-preview.2",
+            "features": [{"id": key, "state": state, "reason": reason}
+                         for key, state, reason in findings]}
+
+
 ROUTES_GET = {
+    "/api/capabilities": capabilities,
+    "/api/esim/capabilities": lambda: {"protocol": 2, "target_mode": "explicit", "operations": [],
+                                      "targets": [], "private_rpc_protocol": 2},
+    "/api/vpn/status": lambda: {"schema_version": 1, "installed": True, "configured": False,
+                                "enabled": False, "profiles": [], "subscriptions": []},
     "/api/dashboard": dashboard_batch,
     "/api/network/clients": clients,
     "/api/device": lambda: dashboard_batch()["device"],
@@ -452,6 +481,7 @@ ROUTES_GET = {
     "/api/sms/capabilities": lambda: {
         "available": True, "ready": True, "object": "mock_wms", "storage": "native",
     },
+    "/api/router/cable": lambda: STATE["cable"],
     "/api/router/dns": lambda: STATE["dns"],
     "/api/router/lan": lambda: STATE["lan"],
     "/api/router/apn/mode": lambda: STATE["apn_mode"],

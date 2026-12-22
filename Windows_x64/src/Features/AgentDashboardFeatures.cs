@@ -4,16 +4,41 @@ namespace ZteImeiStudio.Windows.Features;
 
 public sealed partial class DeviceFeatureService
 {
-    private const string DashboardInstallerHash = "3950353079050fef378fe6ab0dfb2d2c8423063766c8f5b7f5f3745f23041984";
+    private const string DashboardInstallerHash = "759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68";
     private static readonly string[] DashboardInstallNames = ["dashboard.sh", "dashboard.tar.gz", "dashboard-uhttpd", "start-dashboard.sh", "dashboard-html.sh", "stop-owned-listener.sh", "update-rc-local.sh", "preserve-dashboard-assets.sh", "payload.sha256"];
+
+    // A previous setup owns its journal. Only an independently confirmed,
+    // already running release can take the dashboard-only update path.
+    internal async Task<bool> RefreshDashboardIfCurrentAsync(CancellationToken ct)
+    {
+        bool Pending(string file) => Path.Exists(Path.Combine(_storageRoot, file));
+        if (Pending("setup-pending.json") || Pending(OnboardingEngine.ReplacementPendingName) ||
+            Pending(OnboardingEngine.CleanupPendingName)) return false;
+        var status = await GetAgentInstallationStatusAsync(ct);
+        if (!status.IsCurrent || !status.Running || !status.StartupReady ||
+            status.RecoveryPending || status.Warning is not null) return false;
+        var process = await AccessAgentReusePolicy.ReadAsync(_shell, false, ct);
+        Check(await InstallDashboardForCurrentAgentAsync(ct, process), "Состояние агента изменилось. Обновите сведения о модеме.");
+        Check(process == await AccessAgentReusePolicy.ReadAsync(_shell, false, ct),
+            "Процесс агента изменился. Обновите сведения о модеме.");
+        return true;
+    }
 
     // Fresh onboarding preserves an existing custom/legacy agent and does not attach a new UI to it.
     public Task<bool> InstallDashboardForCurrentAgentAsync(CancellationToken ct = default)
+        => InstallDashboardForCurrentAgentAsync(ct, null);
+
+    private Task<bool> InstallDashboardForCurrentAgentAsync(CancellationToken ct, AccessAgentReusePolicy.ProcessProof? expected)
         => MutateAsync(async (identity, token) =>
         {
             var status = await GetAgentInstallationStatusAsync(ct);
             if (!status.IsCurrent || !status.Running || status.RecoveryPending) return false;
-            await InstallBundledDashboardAsync(identity, token, await LoadBundledDashboardAsync(ct), ct);
+            var files = await LoadBundledDashboardAsync(ct);
+            await InstallBundledDashboardAsync(identity, token, files, ct, async () =>
+            {
+                var current = await AccessAgentReusePolicy.ReadAsync(_shell, false, ct);
+                Check(expected is null || expected == current, "Процесс агента изменился. Обновите сведения о модеме.");
+            });
             return true;
         }, ct, measuredAgentPlatform: true);
 
@@ -24,7 +49,7 @@ public sealed partial class DeviceFeatureService
         return files;
     }
 
-    private async Task InstallBundledDashboardAsync(DeviceIdentity identity, string token, Dictionary<string, byte[]> files, CancellationToken ct, Func<Task>? installAgent = null)
+    private async Task InstallBundledDashboardAsync(DeviceIdentity identity, string token, Dictionary<string, byte[]> files, CancellationToken ct, Func<Task>? confirmAgent = null)
     {
         var stage = await StageAsync("zte-dashboard-stage", files, ct);
         var remoteFinished = true;
@@ -39,7 +64,7 @@ public sealed partial class DeviceFeatureService
             Check(remoteFinished && preflight.Success && Text(preflight.Stdout) == "DASHBOARD_PREFLIGHT " + id,
                 InstallerFailure("dashboard_preflight", preflight));
             // No agent is changed until the dashboard's read-only checks succeed.
-            if (installAgent is not null) await installAgent();
+            if (confirmAgent is not null) await confirmAgent();
             Check(identity == await ReadAgentIdentityAsync(ct), "Устройство изменилось во время операции с агентом.");
             remoteFinished = false;
             var result = await _shell.RunAsync(command, timeout: TimeSpan.FromSeconds(180), ct: ct);

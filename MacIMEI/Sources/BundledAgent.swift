@@ -3,12 +3,15 @@ import Foundation
 /// Exact agent shipped by automatic setup, the agent installer and VPN updates.
 /// Resource refresh must update these pins before packaging.
 enum BundledAgent {
-    static let version = "2.12.0"
-    static let sha256 = "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf"
-    static let dashboardInstallerSHA256 = "3950353079050fef378fe6ab0dfb2d2c8423063766c8f5b7f5f3745f23041984"
+    static let version = "2.13.0-preview.2"
+    static let sha256 = "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380"
+    static let dashboardInstallerSHA256 = "759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68"
     // Exact released hashes verified against release records and the update path.
     // Keep this host check independent of shell source formatting.
     static let supportedUpgradeHashes: Set<String> = [sha256,
+        "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d",
+        "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a",
+        "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf",
         "d86af6dcfaffd7248056130157a084fcdc8c5dd080e2a8afe9b9179bb795a5b9",
         "f216938ee8c0134c65d7b93b596a0cc98ba4b515b2f8ac83c8fc5e5633650dfb",
         "14a13967eb95d8ec211a4d3f5bb67684592b86fdb4ff36f7e77d0a91337b374c",
@@ -68,6 +71,8 @@ enum BundledAgent {
     ]
     static func description(for hash: String) -> String {
         switch hash {
+        case "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a": return "2.12.3 · предыдущий агент"
+        case "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d": return "2.13.0-preview.1 · предыдущий агент"
         case "0ab7839ccd1b5930d8dcc74665f1ccfc30d0ad74746f73130760da66343c6659": return "2.9.0-esim.9 · предыдущий агент"
         case "e258b90032b3b3cb2af7e434f4c2cb83e01777aaf08f0d9b2e3c0c73bbd42ca6": return "2.9.0-esim.8 · предыдущий агент"
         case "761da4414bce173edd98712d87470069a32d70c53680da61b5a30e26fa7bd012": return "2.9.0-esim.7 · предыдущий агент"
@@ -79,6 +84,7 @@ enum BundledAgent {
         case "be945c0a7181070aa69be3bb579a1e967a1cf147b2af2987f31ae5d242b10a66": return "2.7.0-esim.6 · eSIM, VPN, дисплей, RU/EN и TTL"
         case "e9f3e2170a7a2fa80a4836fd7d0db92c4aa119b4b8cceaa0907450123de29d19", "8ee8073b684613f358a5b857f7ed85ac165fc96f0d74980b04be006659ebea67": return "2.7.0-esim.8 · предыдущий агент"
         case sha256: return version + " · режим зависит от проверенных возможностей устройства"
+        case "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf": return "2.12.0 · предыдущий публичный агент"
         case "10919284afa5c72fd1401fa7514d50e17e246cd3b29b54b899d6453493658c23": return "2.11.0 · предыдущий публичный агент"
         case "66c3fb83f3db5b194a39db563a453d421f6a4f3ccb9228cf360883ce2fed1629": return "2.7.0-esim.4 · eSIM, VPN, дисплей, RU/EN и TTL"
         case "52324f0c99f13a3445c08431f8b4ed15b468352f5b20709e3304cf4d32577b48": return "2.7.0-esim.3 · eSIM, VPN, дисплей, RU/EN и TTL"

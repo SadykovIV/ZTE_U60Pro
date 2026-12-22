@@ -82,7 +82,40 @@ private func snapshot() -> ConnectionOverviewSnapshot {
             m.knownHostsPath = "/tmp/changed-hosts"; try check(!m.firmwareSupportSelectionMatches(expected, session: current), "Changed trust file accepted"); m.knownHostsPath = expected.knownHostsPath
             m.busy = true; try check(!m.canCollectFirmwareSupport, "Busy collection enabled"); m.busy = false
             m.terminalActive = true; try check(!m.canCollectFirmwareSupport, "Terminal collection enabled"); m.terminalActive = false
-            m.channelSession = nil; try check(!m.canCollectFirmwareSupport && reads == 0, "Unbound collection enabled")
+            m.channelSession = nil; try check(!m.hasSelectedSSHSession && !m.canCheckCapabilities && !m.canCollectFirmwareSupport && reads == 0, "Unbound collection enabled")
+        }
+        try await testAsync("Capability checks are manual, cancelable and bound to the selected SSH session") {
+            let m = try model()
+            let proof = SSHReadProof(uid: "1000", system: "Linux", architecture: "armv7l")
+            let shell = DiagnosticSession(reason: "generic", proof: proof, readIdentity: { proof },
+                                          execute: { _, _ in throw IMEIError.message("Unexpected remote operation") })
+            let device = ConnectionDeviceSummary()
+            let session = ReadOnlyChannelSession(mode: .ssh, summary: device, diagnosticSession: shell,
+                                                sshEndpoint: ConnectionRouter.sshEndpoint(m.connection), readSummary: { device })
+            let mock = ModemCapabilities(checkedAt: Date(), profile: nil, bindingComplete: false, partial: true, features: [])
+            try check(!m.canCheckCapabilities, "Disconnected check offered")
+            m.acceptChannelSelection(.init(requestedMode: .ssh, actualMode: .ssh, statuses: [], session: session, reason: "fixture"))
+            try check(m.canCheckCapabilities && m.canReadModem && !m.canManage && !m.canChangeADB && !m.canDisableADB && !m.canReadEsim && m.operationTask == nil, "Non-root session was treated as write-ready or triggered discovery")
+            m.terminalActive = true
+            try check(!m.canCheckCapabilities, "Terminal allowed concurrent survey")
+            m.terminalActive = false
+            m.runCapabilityCheck { _, _, progress in progress(0.5); return mock }
+            try check(m.busy && !m.canCheckCapabilities, "Competing survey allowed")
+            await m.operationTask?.value
+            try check(m.capabilities != nil && !m.canManage && !m.busy, "Survey changed access")
+            m.runCapabilityCheck { _, _, _ in mock }
+            m.capabilityCheck?.cancel()
+            await m.operationTask?.value
+            try check(m.capabilities == nil && m.capabilityCheck == nil && m.canCheckCapabilities && m.connected, "Cancellation kept stale data or session busy")
+            m.runCapabilityCheck { _, _, _ in mock }
+            m.channelSession = nil
+            await m.operationTask?.value
+            try check(m.capabilities == nil && !m.busy, "Late results replaced selection")
+            m.capabilities = mock
+            m.imei1 = "old-target"; m.sshPassword = "old-password"; m.ssclashPassword = "old-password"
+            m.channelSession = session
+            m.editConnectionHost("192.0.2.210")
+            try check(m.capabilities == nil && !m.canPrepareModem && m.imei1.isEmpty && m.sshPassword.isEmpty && m.ssclashPassword.isEmpty, "Selection state leaked between targets")
         }
         try await testAsync("Connect finishes without refreshing any component or probing other transports") {
             let m = try model(); let chosen = selection(.ssh)
@@ -108,6 +141,10 @@ private func snapshot() -> ConnectionOverviewSnapshot {
             try savePrivate(Data("{}".utf8), imeiPending)
             m.refreshBackups()
             try check(m.pendingOperation && m.setupPending && m.canManage && m.canReadModem && !m.canApply, "Unrelated journals blocked component access or permitted IMEI mutation")
+            m.ttlStatus = TTLStatus(state: .configured, capability: .supported)
+            try check(!m.canApplyTTL, "Pending IMEI permits an invalid TTL write")
+            m.applyTTLSettings()
+            try check(m.operationTask == nil, "Blocked TTL apply started work")
             m.refreshAgent(); let agentTask=m.operationTask
             try check(agentTask != nil && m.busy, "Agent read blocked by pending preparation")
             await agentTask?.value
@@ -125,6 +162,16 @@ private func snapshot() -> ConnectionOverviewSnapshot {
             let retainedBytes = try Data(contentsOf:pending)
             try check(retainedBytes == pendingBytes, "Independent action changed the preparation journal")
             try check(m.operationTask == nil && m.pendingOperation && m.setupPending && !m.canApply, "Independent action changed IMEI authorization")
+        }
+        try test("TTL requires known status and no pending ADB recovery") {
+            let m = try model(); m.acceptChannelSelection(selection(.ssh))
+            m.ttlOutboundEnabled = false; m.ttlInboundIncrementEnabled = false
+            m.ttlStatus = TTLStatus(state: .error, capability: .unknown)
+            try check(!m.canApplyTTL, "Failed read offered to disable TTL")
+            m.ttlStatus = TTLStatus(state: .configured, capability: .supported)
+            try check(m.canApplyTTL, "Confirmed TTL cannot be changed")
+            m.diagnosticADBPending = true
+            try check(!m.canApplyTTL, "Active ADB recovery permits TTL change")
         }
         try await testAsync("Independent language actions still respect busy terminal and active recovery guards") {
             let m = try model(); m.acceptChannelSelection(selection(.ssh))

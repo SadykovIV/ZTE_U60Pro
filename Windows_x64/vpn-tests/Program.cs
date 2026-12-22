@@ -94,6 +94,26 @@ try
         if (failed != 0) Environment.ExitCode = 1;
         return;
     }
+    await Test("1.8.1 cable controller supports LAN and cannot be downgraded", async () =>
+    {
+        var shell = new Shell { Helper = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510" };
+        var service = Service(shell);
+        var status = await service.GetVpnStatusAsync();
+        Check(status.HelperReady && status.UsesCableController && status.CableNetwork == "Основная сеть");
+        Check(shell.Requests.SequenceEqual(new[] { "status", "cable_status" }));
+        await Rejected(() => service.InstallVpnAsync());
+        Check(shell.Uploads == 0 && shell.Helper == "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510");
+    });
+    await Test("Cable mode does not imply active guest traffic", () =>
+    {
+        JsonElement Reply(bool attached, string port) => JsonSerializer.SerializeToElement(new
+        { schema_version = 1, network = "guest", port, attached, can_enable = true, reason = "" });
+        Check(VpnCableAdapter.Describe(Reply(true, "ecm0")) == "Гостевая сеть / VPN");
+        Check(VpnCableAdapter.Describe(Reply(false, "rndis0")).Contains("заблокирован"));
+        Check(VpnCableAdapter.Describe(Reply(true, "eth0")) == VpnCableAdapter.Unknown);
+        Check(VpnCableAdapter.Describe(JsonSerializer.SerializeToElement(new { })) == VpnCableAdapter.Unknown);
+        return Task.CompletedTask;
+    });
     await Test("Unknown controller never executes", async () =>
     {
         var shell = new Shell { Helper = new string('f', 64) };
@@ -627,7 +647,8 @@ try
         {
             var window = new MainWindow(new FakeModem(), persistPreferences: false); window.Show(); Dispatcher.UIThread.RunJobs();
             typeof(MainWindow).GetField("_snapshot", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(window,
-                new DeviceSnapshot(true, "Подключено по SSH", ConnectionMode: "SSH", Agent: "2.7.0-esim.8", Vpn: "Требует обновления"));
+                new DeviceSnapshot(true, "Подключено по SSH", ConnectionMode: "SSH", Agent: "2.7.0-esim.8", Vpn: "Требует обновления",
+                    VpnPage: new VpnPageSnapshot(true, false, false, false, false, "", [], null)));
             var nav = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Name == "Navigation4");
             Check(nav.IsEnabled); nav.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
             var update = window.GetLogicalDescendants().OfType<Button>().Single(b => b.Content?.ToString() == Localization.Translate("Установить / обновить"));
@@ -668,6 +689,8 @@ sealed class Shell : IRemoteShell
             using var doc = JsonDocument.Parse(stdin!); var body = doc.RootElement; var action = body.GetProperty("action").GetString()!;
             Requests.Add(action); Bodies.Add(body.Clone());
             if (RequestReply is not null) return Task.FromResult(RequestReply);
+            if (action == "cable_status")
+                return Task.FromResult(Reply(JsonSerializer.Serialize(new { ok = true, data = new { schema_version = 1, network = "lan", port = "ecm0", attached = false, can_enable = true, reason = "" } })));
             if (WifiMode)
             {
                 if (action == "configure_wifi")

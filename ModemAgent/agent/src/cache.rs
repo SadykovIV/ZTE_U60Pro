@@ -121,6 +121,18 @@ impl<T> Default for Observed<T> {
         }
     }
 }
+impl<T> Observed<T> {
+    /// Never refresh or wait on a running command. An invalidation or a failed
+    /// refresh makes even a recently successful sample unsuitable as evidence.
+    pub fn confirms(&self, age: Duration, matches: impl FnOnce(&T) -> bool) -> bool {
+        let Ok(slot) = self.slot.try_lock() else { return false };
+        slot.attempted.is_some()
+            && slot.error.is_none()
+            && slot.sampled.is_some_and(|at| at.elapsed() < age)
+            && slot.value.as_ref().is_some_and(matches)
+    }
+}
+
 impl<T: Clone> Observed<T> {
     pub fn read(&self, ttl: Duration, refresh: impl FnOnce() -> Result<T, String>) -> Sample<T> {
         let mut slot = self.slot.safe_lock();
@@ -160,6 +172,25 @@ impl<T: Clone> Observed<T> {
 #[cfg(test)]
 mod observation_tests {
     use super::*;
+    #[test]
+    fn confirmation_rejects_missing_stale_invalidated_busy_and_failed_samples() {
+        let source = Observed::default();
+        let age = Duration::from_secs(30);
+        assert!(!source.confirms(age, |_| true));
+        source.read(age, || Ok(42));
+        assert!(source.confirms(age, |v| *v == 42));
+        assert!(!source.confirms(Duration::ZERO, |_| true));
+        assert!(!source.confirms(age, |v| *v == 43));
+        source.invalidate();
+        assert!(!source.confirms(age, |_| true));
+        source.read(age, || Err("failed".into()));
+        assert!(!source.confirms(age, |_| true));
+        source.read(Duration::ZERO, || Ok(43));
+        assert!(source.confirms(age, |v| *v == 43));
+        let _held = source.slot.lock().unwrap();
+        assert!(!source.confirms(age, |_| true));
+    }
+
     #[test]
     fn failed_refresh_retains_sample_and_throttles_retries() {
         let source = Observed::default();

@@ -454,6 +454,20 @@ fn interpret(output: io::Result<Output>, requested: Option<&Configuration>) -> R
     Ok(status)
 }
 
+fn check_installation() -> Result<()> {
+    safe_directory(Path::new("/data"), 0)?;
+    safe_directory(Path::new(ROOT), 0)?;
+    check_manager(Path::new(MANAGER), 0, MANAGER_SHAS)
+}
+
+pub(crate) fn component_present() -> Option<bool> {
+    match fs::symlink_metadata(MANAGER) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Some(false),
+        _ if check_installation().is_ok() => Some(true),
+        _ => None,
+    }
+}
+
 fn execute(configuration: Option<&Configuration>) -> Result<Status> {
     if unsafe { libc::geteuid() } != 0 {
         return Err(integrity());
@@ -473,9 +487,7 @@ fn execute(configuration: Option<&Configuration>) -> Result<Status> {
     if configuration.is_some() {
         pending(&PENDING.iter().map(Path::new).collect::<Vec<_>>())?;
     }
-    safe_directory(Path::new("/data"), 0)?;
-    safe_directory(Path::new(ROOT), 0)?;
-    check_manager(Path::new(MANAGER), 0, MANAGER_SHAS)?;
+    check_installation()?;
     let cid = cid()?;
     let arguments = configuration.map_or_else(
         || vec!["status".into(), cid.clone()],

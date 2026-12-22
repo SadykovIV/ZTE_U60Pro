@@ -224,7 +224,7 @@ private final class Fixture {
         test("live inventory accepts measured B31 B28 B04 while unknown firmware remains refused") {
             let f = try Fixture()
             var inventory = f.remote.inventory; inventory.offline = false
-            for hash in DeviceBackups.supportedModemFirmwareHashes {
+            for hash in HardwareCatalog.storageImages {
                 inventory.firmwareHash = hash; try SystemBackups.validate(inventory)
             }
             for hash in [String(repeating: "a", count: 64), "absent", ""] {

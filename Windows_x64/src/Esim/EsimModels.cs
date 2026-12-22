@@ -48,6 +48,8 @@ public static class EsimTargets
 public sealed record EsimDiscoveredTarget(string Target, EsimCardStatus Card, EsimSnapshot? Snapshot, bool? NetworkSelected, IReadOnlyList<string> Operations, string? Error)
 {
     public bool Confirmed => Card.Kind == "euicc_confirmed" && Snapshot is not null;
+    public string CardDescription => Confirmed ? "eUICC" : Card.Kind == "ordinary_sim" ? "Обычная SIM"
+        : ConclusivelyRead && Card.Reason == "not_present" ? "Карта отсутствует" : "Тип карты не определён";
     public bool ConclusivelyRead => Confirmed || Card.Kind == "ordinary_sim" || Card.Kind == "unknown" && Card.CleanupConfirmed && Card.Reason == "not_present" && Error is null;
     public static EsimDiscoveredTarget Parse(JsonElement value)
     {

@@ -321,6 +321,7 @@ pub fn route(
         (&Method::Post, "/api/auth/login") => handlers::login(state, body, client_ip, user_agent),
         // Batch — the dashboard's heartbeat; feeds Home, Signal and Modem/Data
         (&Method::Get, "/api/dashboard") => handlers::dashboard(state),
+        (&Method::Get, "/api/capabilities") => handlers::capabilities(state),
         // Device / system
         (&Method::Get, "/api/health") => agent_health(),
         (&Method::Get, "/api/device") => handlers::device(state),
@@ -367,6 +368,8 @@ pub fn route(
         // Router
         (&Method::Get, "/api/router/dns") => router::router_dns_get(state),
         (&Method::Put, "/api/router/dns") => router::router_dns_set(state, body),
+        (&Method::Get, "/api/router/cable") => crate::vpn::cable_status(),
+        (&Method::Put, "/api/router/cable") => crate::vpn::cable_set(body),
         (&Method::Get, "/api/router/lan") => router::router_lan_get(state),
         (&Method::Put, "/api/router/lan") => router::router_lan_set(state, body),
         (&Method::Post, "/api/router/lan/confirm") => router::router_lan_confirm(state, body),
@@ -600,7 +603,7 @@ mod tests {
         crate::process::with_commands(read_command, || {
             let state = crate::handlers::AppState::new();
             for route in ["health", "cpu", "memory", "system/top", "device/thermal/all",
-                "dashboard", "device", "device/battery-info", "device/battery/detail",
+                "dashboard", "capabilities", "device", "device/battery-info", "device/battery/detail",
                 "device/charger", "device/charge-control", "network/clients", "wifi/status",
                 "sim/info", "sim/imei", "router/dns", "router/lan", "router/apn/mode",
                 "router/apn/profiles", "usb/status"] {

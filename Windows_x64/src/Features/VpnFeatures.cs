@@ -15,12 +15,16 @@ public sealed record VpnStatus(
     bool Configured, bool Enabled, bool CoreRunning, string Version, string Ssid,
     string? DesiredSsid, string? PasswordMode, bool SettingsSupported,
     IReadOnlyList<VpnProfile> Profiles, string ActiveProfile, string? Detail = null,
-    IReadOnlyList<VpnSubscription>? Subscriptions = null, VpnImportSummary? LastImport = null, bool Ikev2Connected = false, string? Ikev2State = null);
+    IReadOnlyList<VpnSubscription>? Subscriptions = null, VpnImportSummary? LastImport = null, bool Ikev2Connected = false, string? Ikev2State = null,
+    string? CableNetwork = null, bool UsesCableController = false, bool? NetworkOk = null);
 
 public enum VpnPasswordMode { Main, Custom, Preserve }
 
 public sealed partial class DeviceFeatureService
 {
+    // The pinned 1.8.1 controller extends the same request contract. Its
+    // runtime is verified by vpnctl itself and is newer than our installer.
+    private const string VpnCableHelperHash = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510";
     private const string VpnRoot = "/data/zte-vpn";
     private const string VpnHelperHash = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244";
     private const string Legacy12422VpnHelperHash = "b5f581427afd423be3931473db2ce4b496a387b685ab3c48adf26cc597000f9a";
@@ -38,7 +42,7 @@ public sealed partial class DeviceFeatureService
     // Public 1.24.4 build 42 controller. It may only serve a status request.
     private const string LegacyCardStatusVpnHelperHash = "7a8b84c3502e711c6b66c943f883a984dd9ed82da41455fc083ed0cc7d44b6fb";
     private const string VpnAgentHash = AgentPackage.Sha256;
-    private const string DashboardHash = "50bf2f244f038ba7fb0cd7b0d9146d3a1c971c7791725c474bfd07c78f42c205";
+    private const string DashboardHash = "f1a52523969ba55f54b01562ab82f3e57fa6390e9792cc54033cd04c4d3d4a9a";
     private const string LauncherHash = "bf5dc15f51eb4fc6a2da8e8ab1b3f4de2aa3aa64087d50e69419df4d895194cf";
     private static readonly string[] VpnInstallNames = ["install.sh", "manager.sh", "firewall.sh", "configure.lua", "nft-guard.nft", "dnsmasq.conf", "service.sh", "ikev2.sh", "ikev2-updown.sh", "nft-ikev2-guard.nft", "vpnctl", "mihomo"];
     private static readonly string[] VpnUpgradeNames = ["upgrade-controller.sh", "vpnctl", "manager.sh", "firewall.sh", "configure.lua", "nft-guard.nft", "dnsmasq.conf", "service.sh", "ikev2.sh", "ikev2-updown.sh", "nft-ikev2-guard.nft"];
@@ -56,6 +60,7 @@ public sealed partial class DeviceFeatureService
         "572e2e1133cebb690584bda8b5ac047336451bc26c6a5e37522a756b6254fac5",
         "61ccaf5fa0361178dd6fe4a0104d964168f4f79a8453a8617a80a7403240d393",
         "6b0012fa060b4c64707d537ec1f0fd0a1b68c11a82a1c59c843d50e8e7e5c476",
+        "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510",
         "7a8b84c3502e711c6b66c943f883a984dd9ed82da41455fc083ed0cc7d44b6fb",
         "80f16fafe203d661d6a90686c90a25c61eea38cf9e83e002c1cdffea85d02f23",
         "82a8b6655ff6cd43938ffe3735e8841599ef6116bf33079d8d203db9415ca3f2",
@@ -155,7 +160,8 @@ true
         var parts = probe.Split('\n', StringSplitOptions.TrimEntries);
         Check(parts.Length is 2 or 3 && (parts[0] == "PRESENT" || parts[0] == "ABSENT"), "Некорректный ответ проверки VPN.");
         var installed = parts[0] == "PRESENT";
-        var helper = installed && parts[1] == VpnHelperHash && parts.Length == 3 && parts[2] == "HELPER_LAYOUT_READY";
+        var cableController = installed && parts[1] == VpnCableHelperHash;
+        var helper = installed && (parts[1] == VpnHelperHash || cableController) && parts.Length == 3 && parts[2] == "HELPER_LAYOUT_READY";
         const bool agent = false, dashboard = false, launcher = false;
         var readableHelper = installed && CanReadVpnStatus(parts[1]);
         if (!readableHelper)
@@ -182,7 +188,24 @@ true
             configured, enabled, coreRunning,
             StringProperty(json, "version") ?? "", StringProperty(json, "ssid") ?? "",
             StringProperty(json, "desired_ssid"), StringProperty(json, "password_mode"),
-            settingsSupported, profiles, StringProperty(json, "active_profile") ?? "", helper ? null : "Компоненты VPN требуют обновления; сохранённое состояние прочитано.", ParseVpnSubscriptions(json), ParseVpnImportSummary(json), BoolProperty(json, "ikev2_connected"), StringProperty(json, "ikev2_state"));
+            settingsSupported, profiles, StringProperty(json, "active_profile") ?? "", helper ? null : cableController ? "Контроллер VPN требует проверки" : "Компоненты VPN требуют обновления; сохранённое состояние прочитано.",
+            ParseVpnSubscriptions(json), ParseVpnImportSummary(json), BoolProperty(json, "ikev2_connected"), StringProperty(json, "ikev2_state"),
+            cableController ? await ReadCableNetworkAsync(ct) : null, cableController,
+            json.TryGetProperty("network_ok", out _) ? RequiredVpnBool(json, "network_ok") : null);
+    }
+
+    private async Task<string> ReadCableNetworkAsync(CancellationToken ct)
+    {
+        try
+        {
+            var json = await VpnRequestAsync(new { action = "cable_status" }, ct, VpnCableHelperHash);
+            return VpnCableAdapter.Describe(json);
+        }
+        catch (Exception ex) when (ex is DeviceFeatureException or IOException or TimeoutException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return VpnCableAdapter.Unknown;
+        }
     }
 
     private static IReadOnlyList<string> VpnWarnings(JsonElement profile)
@@ -221,11 +244,14 @@ true
     {
         var body = JsonSerializer.SerializeToUtf8Bytes(request);
         Check(body.Length <= 32 * 1024 * 1024, "Запрос VPN превышает допустимый размер.");
-        var expectedHelperHash = VpnHelperHash;
+        // Status-only builds must never match the mutating request guard.
+        var expectedHelperHash = VpnHelperHash + "|" + VpnCableHelperHash;
         if (statusHelperHash is not null)
         {
             var value = JsonSerializer.SerializeToElement(request);
-            Check(StringProperty(value, "action") == "status" && CanReadVpnStatus(statusHelperHash),
+            var action = StringProperty(value, "action");
+            Check((action == "status" && CanReadVpnStatus(statusHelperHash)) ||
+                (action == "cable_status" && statusHelperHash == VpnCableHelperHash),
                 "Неподдерживаемый контроллер VPN для чтения состояния.");
             expectedHelperHash = statusHelperHash;
         }
@@ -233,8 +259,8 @@ true
         var command = "set -eu; " + targetGuard + "fail() { printf 'VPN_GUARD_REFUSED\\n' >&2; exit 72; }; " +
             "test -d " + VpnRoot + " && test ! -L " + VpnRoot + " || fail; " +
             "test \"$(stat -c '%u:%a' " + VpnRoot + ")\" = 0:700 || fail; test -f " + VpnRoot +
-            "/vpnctl && test ! -L " + VpnRoot + "/vpnctl || fail; test \"$(sha256sum " + VpnRoot +
-            "/vpnctl | cut -d ' ' -f1)\" = " + Quote(expectedHelperHash) + " || fail; exec " + VpnRoot + "/vpnctl request";
+            "/vpnctl && test ! -L " + VpnRoot + "/vpnctl || fail; case \"$(sha256sum " + VpnRoot +
+            "/vpnctl | cut -d ' ' -f1)\" in " + expectedHelperHash + ") ;; *) fail;; esac; exec " + VpnRoot + "/vpnctl request";
         var reply = await _shell.RunAsync(command, body, TimeSpan.FromSeconds(240), ct);
         // Classify command failure first; only allowlisted structured refusal codes may reach the UI.
         if (!reply.Success)
@@ -428,6 +454,11 @@ true
             var present = await RunTextAsync("if test -e /data/zte-vpn || test -L /data/zte-vpn; then echo PRESENT; else echo ABSENT; fi", ct: ct);
             Check(present is "ABSENT" or "PRESENT", "Каталог VPN требует ручной проверки.");
             if (present == "PRESENT") Check(await RunTextAsync("test -d /data/zte-vpn && test ! -L /data/zte-vpn && echo SAFE", ct: ct) == "SAFE", "Каталог VPN требует ручной проверки.");
+            if (present == "PRESENT")
+            {
+                var controller = await RunTextAsync("for f in /data/zte-vpn/vpnctl; do if test -f \"$f\" && test ! -L \"$f\"; then sha256sum \"$f\" | cut -d ' ' -f1; else echo missing; fi; done", ct: ct);
+                Check(!controller.Split('\n').Contains(VpnCableHelperHash), "На модеме установлен контроллер VPN с поддержкой USB. Замена на предыдущую версию заблокирована.");
+            }
             var names = present == "ABSENT" ? VpnInstallNames : VpnUpgradeNames;
             var files = await LoadResourcesAsync("VPN", names, ct);
             var stage = await StageAsync(present == "ABSENT" ? "zte-vpn-install" : "zte-vpn-agent", files, ct);

@@ -136,7 +136,7 @@ public sealed partial class MainWindow
     {
         var idle = !_busy && _terminal?.IsConnected != true && !_terminalOpening;
         var ssh = _snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH";
-        var noPending = _snapshot?.PreparationPending != true && _snapshot?.AdbActivationPending != true;
+        var noPending = _snapshot?.IsRoot != false && _snapshot?.PreparationPending != true && _snapshot?.AdbActivationPending != true;
         if (_verifyBackupKeyButton is not null) _verifyBackupKeyButton.IsEnabled = idle &&
             System.Net.IPAddress.TryParse(Get("host"),out var keyCheckHost) && keyCheckHost.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork &&
             Get("web_password").Length>0 && !Get("web_password").Contains('\0');

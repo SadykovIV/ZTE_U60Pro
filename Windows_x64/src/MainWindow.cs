@@ -44,7 +44,7 @@ public sealed partial class MainWindow : Window
         new("VPN", "Профили и Wi-Fi с VPN", "◇", ["Управление VPN"]),
         new("Приложения", "Установленные пакеты и каталог", "▦", ["Установлено", "Каталог", "Terminal"]),
         new("Администрирование", "Доступы, бэкапы и журнал", "⚙", ["Доступы", "Бэкапы", "Журнал действий"]),
-        new("О модеме", "Устройство и память", "ⓘ", ["Об устройстве", "Память"]),
+        new("О модеме", "Устройство и память", "ⓘ", ["Об устройстве", "Память", "Возможности"]),
         new("eSIM", "Профили SIM-карт", "▣", ["Профили"]),
     ];
 
@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock _connection = new() { Foreground = Accent, FontSize = 12 };
     private readonly TextBlock _sidebarConnection = new() { Foreground = Warn, FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly List<Button> _actionButtons = [];
+    private readonly List<(Button Button, ModemOperation Operation)> _operationButtons = [];
     private Button? _refreshButton;
     private Button? _preparationButton;
     private readonly Dictionary<string, string> _form = new(StringComparer.Ordinal);
@@ -245,11 +246,7 @@ public sealed partial class MainWindow : Window
             };
             button.Click += async (_, _) =>
             {
-                if (_page != index) _terminalAutoAttempted = false;
-                _page = index;
-                RenderSidebar();
-                RenderPage();
-                await LoadPageDataAsync();
+                await NavigateAsync(index, _sections[index]);
             };
             _sidebarItems.Children.Add(button);
         }
@@ -287,11 +284,15 @@ public sealed partial class MainWindow : Window
     private void RenderPage()
     {
         _body.Children.Clear();
+        _capabilityButton = null;
+        _snapshotPanel = null;
+        _connectionFields.Clear();
         _metricRows = null;
         _previewRows = null;
         _metricCount = null;
         ClearSecrets(discardFields: true, preservePreparation: true);
         _actionButtons.Clear();
+        _operationButtons.Clear();
         _preparationButton = null;
         _firmwareAdaptationButton = null;
         _chooseCustomAgentButton = null; _installCustomAgentButton = null;
@@ -360,11 +361,14 @@ public sealed partial class MainWindow : Window
                     panel.Children.Add(FileField("Файл known_hosts", "known_hosts_path", "Использовать локальный known_hosts"));
                     panel.Children.Add(Muted("Совместимость определяется автоматически для каждого компонента. Если проверка не пройдена, откройте «Диагностика» и соберите данные для адаптации прошивки."));
                     panel.Children.Add(Actions(("Подключиться", ModemOperation.Connect, ["host", "username", "key_path", "known_hosts_path"])));
+                    if (CurrentSsh)
+                        panel.Children.Add(ActionButton(Localization.IsEnglish ? "Modem capabilities" : "Возможности модема",
+                            () => NavigateAsync(7, 2), false));
                     BuildConnectionMethods(panel);
                     panel.Children.Add(Muted("Основные файлы агента и SSH заменяются автоматически. Перед заменой сохраняется копия; пользовательские настройки и дополнительные компоненты сохраняются."));
                     var preparation = new WrapPanel { Orientation = Orientation.Horizontal };
                     _preparationButton = ActionButton("Выполнить предварительную подготовку модема", async () =>
-                        await ExecuteAsync(ModemOperation.PrepareSsh, ["host", "username", "web_password", "agent_password", "backup_key_suffix", "key_path", "known_hosts_path"]), true);
+                        await ExecuteAsync(ModemOperation.PrepareSsh, ["host", "username", "web_password", "agent_password", "backup_key_suffix", "key_path", "known_hosts_path"]), false);
                     _preparationButton.IsEnabled = CanPrepare();
                     preparation.Children.Add(_preparationButton);
                     preparation.Children.Add(OperationInfoButton(OperationHelpContent.Preparation));
@@ -478,7 +482,7 @@ public sealed partial class MainWindow : Window
         else
         {
             status.Children.Add(ValueLine("Компоненты VPN", vpn.ComponentsReady ? "Готовы" :
-                vpn.Installed ? "Требуют обновления" : "Не установлены"));
+                vpn.UsesCableController ? "Требуется проверка" : vpn.Installed ? "Требуют обновления" : "Не установлены"));
             status.Children.Add(ValueLine("Wi-Fi с VPN", vpn.Enabled ? "Включён" : "Выключен"));
             status.Children.Add(ValueLine("Профили", vpn.Profiles.Count.ToString()));
             if (!string.IsNullOrWhiteSpace(vpn.ActiveProfile))
@@ -1137,14 +1141,27 @@ public sealed partial class MainWindow : Window
     {
         switch (_sections[7])
         {
+            case 2:
+                BuildCapabilities();
+                break;
             case 0:
                 AddSnapshotCard();
                 break;
             case 1:
                 AddCard("Память модема", "Значения считываются с подключённого устройства.", panel =>
                 {
-                    panel.Children.Add(ValueLine("Память", _snapshot?.Storage));
-                    panel.Children.Add(Actions(("Обновить", ModemOperation.RefreshDevice, null)));
+                    var memory = _snapshot?.Memory;
+                    static string? Size(long? kib) => kib is long value
+                        ? $"{value / 1024m:N1} " + (Localization.IsEnglish ? "MiB" : "МиБ") : null;
+                    panel.Children.Add(ValueLine("Оперативная память", Size(memory?.TotalKiB)));
+                    panel.Children.Add(ValueLine("Доступно для программ", Size(memory?.AvailableKiB)));
+                    panel.Children.Add(ValueLine("Свободная память", Size(memory?.FreeKiB)));
+                    panel.Children.Add(ValueLine("Раздел /data", Size(memory?.DataTotalKiB)));
+                    panel.Children.Add(ValueLine("Доступно на /data", Size(memory?.DataAvailableKiB)));
+                    if (memory is not null)
+                        panel.Children.Add(ValueLine("Время проверки", memory.CheckedAt.ToLocalTime().ToString("g")));
+                    if (CurrentSsh) panel.Children.Add(Actions(("Обновить", ModemOperation.RefreshMemory, null)));
+                    else panel.Children.Add(ActionButton("К подключению", () => NavigateAsync(0, 0), true));
                 });
                 break;
         }
@@ -1154,13 +1171,14 @@ public sealed partial class MainWindow : Window
     {
         AddCard("Состояние устройства", "Сведения загружаются по кнопке «Обновить». Проверки компонентов выполняются в их разделах.", panel =>
         {
+            _snapshotPanel = panel;
             panel.Children.Add(ValueLine("Подключение", _snapshot?.Status));
             panel.Children.Add(ValueLine("Модель", _snapshot?.Model));
-            panel.Children.Add(ValueLine("Прошивка", _snapshot?.Firmware));
-            panel.Children.Add(ValueLine("Серийный номер", _snapshot?.Serial));
+            if (_snapshot?.Firmware is { Length: > 0 } firmware) panel.Children.Add(ValueLine("Прошивка", firmware));
+            if (_snapshot?.Serial is { Length: > 4 } cid) panel.Children.Add(ValueLine("CID", "…" + cid[^4..]));
             panel.Children.Add(ValueLine("IP адрес", _snapshot?.IpAddress));
             panel.Children.Add(ValueLine("Канал", _snapshot?.ConnectionMode));
-            panel.Children.Add(ValueLine("Батарея", _snapshot?.Battery));
+            if (_snapshot?.Battery is { Length: > 0 } battery) panel.Children.Add(ValueLine("Батарея", battery));
             if (_snapshot?.Details is { } details)
                 foreach (var detail in details)
                     panel.Children.Add(ValueLine(detail.Key, detail.Value));
@@ -1391,6 +1409,7 @@ public sealed partial class MainWindow : Window
             MinWidth = 220,
             MinHeight = 36, Padding = new Thickness(10, 7),
         };
+        if (key == "host") RegisterConnectionField(input);
         if (secret) input.PasswordChar = '●';
         if (multiline)
         {
@@ -1415,11 +1434,12 @@ public sealed partial class MainWindow : Window
         }
         else input.TextChanged += (_, _) =>
         {
-            var changed = Get(key) != (input.Text ?? "");
+            if (key is ("host" or "key_path" or "known_hosts_path") && !_connectionFields.Contains(input)) return;
+            var changed = Get(key) != (input.Text ?? "").Trim();
             _form[key] = input.Text ?? "";
             if (key is "host" or "key_path" or "known_hosts_path")
             {
-                if (changed) ClearSecrets();
+                if (changed) ConnectionEdited();
                 UpdateDiagnosticConnectionStatus();
             }
             if (key == "host") { if(changed) InvalidateBackupKeyCheck(); UpdateDiagnosticAvailability(); }
@@ -1435,16 +1455,18 @@ public sealed partial class MainWindow : Window
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         var input = new TextBox
         {
-            Text = Get(key), Watermark = Localization.Translate(watermark), Background = Elevated, Foreground = Foreground,
+            Tag = key, Text = Get(key), Watermark = Localization.Translate(watermark), Background = Elevated, Foreground = Foreground,
             MinWidth = 220, MinHeight = 36, Padding = new Thickness(10, 7), HorizontalAlignment = HorizontalAlignment.Stretch,
         };
+        RegisterConnectionField(input);
         input.TextChanged += (_, _) =>
         {
-            var changed = Get(key) != (input.Text ?? "");
+            if (key is ("host" or "key_path" or "known_hosts_path") && !_connectionFields.Contains(input)) return;
+            var changed = Get(key) != (input.Text ?? "").Trim();
             _form[key] = input.Text ?? "";
             if (key is "key_path" or "known_hosts_path")
             {
-                if (changed) ClearSecrets();
+                if (changed) ConnectionEdited();
                 UpdateDiagnosticConnectionStatus();
             }
         };
@@ -1456,7 +1478,7 @@ public sealed partial class MainWindow : Window
                 Title = label, AllowMultiple = false,
             });
             if (files.Count == 1 && files[0].Path.IsFile)
-                input.Text = files[0].Path.LocalPath;
+                if (!input.IsReadOnly && _connectionFields.Contains(input)) input.Text = files[0].Path.LocalPath;
         }, false);
         browse.Name = key + "_browse";
         browse.FontSize = 20;
@@ -1477,8 +1499,32 @@ public sealed partial class MainWindow : Window
     {
         var panel = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var (label, operation, parameters) in actions)
-            panel.Children.Add(ActionButton(label, async () => await ExecuteAsync(operation, parameters), operation is ModemOperation.Connect or ModemOperation.InstallAgent or ModemOperation.InstallLauncher));
+        {
+            var button = ActionButton(label, () => ExecuteAsync(operation, parameters),
+                operation is ModemOperation.Connect or ModemOperation.InstallAgent or ModemOperation.InstallLauncher);
+            _operationButtons.Add((button, operation));
+            UpdateOperationButton(button, operation);
+            panel.Children.Add(button);
+        }
         return panel;
+    }
+
+    private string? OperationUnavailableReason(ModemOperation operation)
+    {
+        if (!WindowsModemService.UsesSavedSsh(operation)) return null;
+        if (!CurrentSsh) return "Для этого действия сначала подключитесь к модему по SSH.";
+        if (_snapshot?.IsRoot == false && !WindowsModemService.IsInspection(operation))
+            return "Для изменения настроек нужны права root.";
+        if (_terminalOpening || _terminal?.IsConnected == true)
+            return "Сначала отключите терминал.";
+        return null;
+    }
+
+    private void UpdateOperationButton(Button button, ModemOperation operation)
+    {
+        var reason = OperationUnavailableReason(operation);
+        button.IsEnabled = !_busy && reason is null;
+        ToolTip.SetTip(button, reason is null ? null : Localization.Translate(reason));
     }
 
     private Button OperationInfoButton(OperationHelpTopic topic)
@@ -1648,7 +1694,12 @@ public sealed partial class MainWindow : Window
         return button;
     }
 
-    private bool SelectedConnectionMatches()
+    // An edited address cannot be undone by a late snapshot from the old session,
+    // even if the user types the original address again.
+    private Guid? _invalidatedSession;
+    private bool SelectedConnectionMatches() => _invalidatedSession is null && ConnectionSettingsMatch();
+
+    private bool ConnectionSettingsMatch()
     {
         var saved = _service.GetConnectionSettings();
         return Get("host") == saved.Host && Get("key_path") == saved.KeyPath &&
@@ -1664,10 +1715,60 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private static bool UsesSavedSsh(ModemOperation operation) => !WindowsModemService.CanRunWithoutConnection(operation) && operation is not (
-        ModemOperation.DiscoverConnections or ModemOperation.Connect or ModemOperation.PrepareSsh or
-        ModemOperation.EnableDiagnosticAdb or ModemOperation.VerifyBackupKey or ModemOperation.CancelComponentCleanup or
-        ModemOperation.CollectFirmwareAdaptation);
+    private StackPanel? _snapshotPanel;
+    private readonly List<TextBox> _connectionFields = [];
+
+    private void RegisterConnectionField(TextBox input)
+    {
+        input.IsReadOnly = _busy || _terminalOpening || _terminal?.IsConnected == true;
+        _connectionFields.Add(input);
+    }
+
+    private void ClearDeviceSelection()
+    {
+        ResetCapabilities();
+        _applications = [];
+        _esimAuthorized = false;
+        _esimTargets = [];
+        _esimSelectedTarget = null;
+        _esimOperations = [];
+        _esimSnapshot = null;
+        _esimSelected = null;
+        _esimCard = null;
+        _esimCardChecked = false;
+        _esimCardTarget = null;
+        _esimDiscoveryComplete = false;
+        _esimStatus = "";
+        ClearEsimSecrets();
+        _diagnosticAccessResult = "";
+        _diagnosticAccessIdentity = "";
+        _launcherPagesDirty = false;
+        foreach (var key in _form.Keys.Where(k => k.StartsWith("vpn_ikev2_", StringComparison.Ordinal) ||
+                     k is "imei1" or "imei2" or "feeds" or "ssid" or "password_mode" or "pages" or "page_order").ToArray())
+            _form.Remove(key);
+    }
+
+    private void ConnectionEdited()
+    {
+        ClearSecrets();
+        ClearDeviceSelection();
+        _lastResearchInput = null;
+        _researchReport = null;
+        _diagnosticConnectionInput = "";
+        _diagnosticConnectionResult = "";
+        if (_snapshot is { IsConnected: true } previous)
+        {
+            _invalidatedSession = previous.SessionId ?? Guid.Empty;
+            _snapshot = new(false, "Настройки подключения изменились; подключитесь к выбранному модему заново.",
+                PreparationPending: previous.PreparationPending, AdbActivationPending: previous.AdbActivationPending,
+                ComponentCleanupPending: previous.ComponentCleanupPending);
+            _snapshotPanel?.Children.Clear();
+            _snapshotPanel?.Children.Add(Muted(_snapshot.Status));
+            if (_diagnosticAccessStatus != null) _diagnosticAccessStatus.Text = Localization.Translate("Состояние не проверено");
+        }
+        UpdateConnectionLabels();
+        UpdateDiagnosticAvailability();
+    }
 
     internal static string PublicVersion(string? informational, Version? fallback)
     {
@@ -1680,7 +1781,12 @@ public sealed partial class MainWindow : Window
 
     private async Task ExecuteAsync(ModemOperation operation, IReadOnlyDictionary<string, string>? parameters)
     {
-        if (_busy || (UsesSavedSsh(operation) && !RequireSelectedConnection())) return;
+        if (_busy || (WindowsModemService.UsesSavedSsh(operation) && !RequireSelectedConnection())) return;
+        if (OperationUnavailableReason(operation) is string reason)
+        {
+            SetStatus(reason, true);
+            return;
+        }
         parameters = parameters is null ? new Dictionary<string,string>() : new Dictionary<string,string>(parameters);
         if (operation == ModemOperation.PrepareSsh && !(_snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH") && _snapshot?.ComponentCleanupPending != true && _lastResearchInput != ResearchInputKey())
         {
@@ -1721,7 +1827,10 @@ public sealed partial class MainWindow : Window
         if (preparationActive) preparationTimer.Start();
         try
         {
+            if (operation == ModemOperation.ExportDiagnostics && !CurrentSsh)
+                parameters = new Dictionary<string, string> { ["local_only"] = "true" };
             var result = await _service.RunAsync(new OperationRequest(operation, parameters), _lifetime.Token);
+            if (operation == ModemOperation.Connect && result.Success && ConnectionSettingsMatch()) _invalidatedSession = null;
             AdoptPreparedConnection(operation, parameters);
             preparationActive = false;
             preparationTimer.Stop();
@@ -1778,8 +1887,7 @@ public sealed partial class MainWindow : Window
         try
         {
             string? refreshError = null;
-            var settings = _service.GetConnectionSettings();
-            var selectedConnectionChanged = Get("host") != settings.Host || Get("key_path") != settings.KeyPath || Get("known_hosts_path") != settings.KnownHostsPath;
+            var selectedConnectionChanged = !SelectedConnectionMatches();
             var connectedSsh = _snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH";
             if (reconnectConfigured && (!connectedSsh || selectedConnectionChanged) && Get("key_path").Length > 0 && Get("known_hosts_path").Length > 0)
             {
@@ -1787,11 +1895,13 @@ public sealed partial class MainWindow : Window
                 var connected = await _service.RunAsync(new OperationRequest(ModemOperation.Connect,
                     new[] { "host", "username", "key_path", "known_hosts_path" }.ToDictionary(key => key, Get)), _lifetime.Token);
                 if (!connected.Success) refreshError = connected.Message;
+                else if (ConnectionSettingsMatch()) _invalidatedSession = null;
             }
             else if (connectedSsh && !selectedConnectionChanged)
             {
                 var operation = _page == 0 && _sections[0] == 2 ? ModemOperation.RefreshAgent
-                    : _page == 0 && _sections[0] == 3 ? ModemOperation.RefreshLocalization : ModemOperation.RefreshDevice;
+                    : _page == 0 && _sections[0] == 3 ? ModemOperation.RefreshLocalization
+                    : _page == 7 && _sections[7] == 1 ? ModemOperation.RefreshMemory : ModemOperation.RefreshDevice;
                 var refreshed = await _service.RunAsync(new OperationRequest(operation, new Dictionary<string,string>()), _lifetime.Token);
                 if (!refreshed.Success) refreshError = refreshed.Message;
             }
@@ -1801,20 +1911,31 @@ public sealed partial class MainWindow : Window
             await LoadPageDataAsync();
             SetStatus(refreshError ?? _snapshot?.Status ?? "Состояние обновлено.", refreshError is not null);
         }
-        catch (Exception error) { SetStatus(error.Message, true); }
+        catch (Exception error) { await ReloadFailedOperationSnapshotAsync(true); SetStatus(error.Message, true); }
         finally { SetBusy(false); }
     }
 
     private async Task ReloadSnapshotAsync()
     {
         var prior = _snapshot;
-        _snapshot = await _service.GetDeviceSnapshotAsync(_lifetime.Token);
+        var latest = await _service.GetDeviceSnapshotAsync(_lifetime.Token);
+        if (_invalidatedSession is { } invalid && latest.IsConnected)
+        {
+            if (latest.SessionId is not null && latest.SessionId != invalid && ConnectionSettingsMatch())
+                _invalidatedSession = null;
+            else
+                latest = new(false, "Настройки подключения изменились; подключитесь к выбранному модему заново.",
+                    PreparationPending: latest.PreparationPending, AdbActivationPending: latest.AdbActivationPending,
+                    ComponentCleanupPending: latest.ComponentCleanupPending);
+        }
+        _snapshot = latest;
         if (prior?.IsConnected == true && _snapshot.IsConnected &&
             (prior.IpAddress != _snapshot.IpAddress || prior.Serial != _snapshot.Serial)) ClearSecrets();
         if (!_snapshot.IsConnected || prior?.IpAddress != _snapshot.IpAddress || prior?.Serial != _snapshot.Serial)
             foreach (var key in _form.Keys.Where(key => key.StartsWith("vpn_ikev2_", StringComparison.Ordinal)).ToArray()) _form.Remove(key);
-        if (!_snapshot.IsConnected || _snapshot.Serial != prior?.Serial || _snapshot.IpAddress != prior?.IpAddress || _snapshot.ConnectionMode != prior?.ConnectionMode) { _esimAuthorized = false; _esimTargets = []; _esimSelectedTarget = null; _esimOperations = []; _esimSnapshot = null; _esimSelected = null; ClearEsimSecrets(); }
-        if (_snapshot.Serial != prior?.Serial || _snapshot.IpAddress != prior?.IpAddress) _launcherPagesDirty = false;
+        if (prior?.IsConnected == true && (!_snapshot.IsConnected || _snapshot.Serial != prior.Serial ||
+            _snapshot.IpAddress != prior.IpAddress || _snapshot.ConnectionMode != prior.ConnectionMode ||
+            _snapshot.SessionId != prior.SessionId)) ClearDeviceSelection();
         if (!_launcherPagesDirty && _snapshot.LauncherPages is { } pages)
         {
             _form["pages"] = pages;
@@ -1837,7 +1958,7 @@ public sealed partial class MainWindow : Window
             : $"○  {_snapshot?.Status}";
         _connection.Foreground = _snapshot?.IsConnected == true ? Accent : Warn;
         _sidebarConnection.Text = _snapshot?.IsConnected == true
-            ? "● Подключено · " + (_snapshot?.ConnectionMode ?? "модем")
+            ? _snapshot.IsRoot == false ? "● SSH без прав root" : "● Подключено · " + (_snapshot.ConnectionMode ?? "модем")
             : "○ Нет подключения";
         _sidebarConnection.Foreground = _snapshot?.IsConnected == true ? Accent : Warn;
         _connection.Text = Localization.Translate(_connection.Text ?? "");
@@ -1872,7 +1993,7 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshApplicationsAsync()
     {
-        if (!RequireSelectedConnection()) return;
+        if (!CurrentSsh || _terminalOpening || _terminal?.IsConnected == true) return;
         try { _applications = await _service.ListApplicationsAsync(_lifetime.Token); RenderPage(); }
         catch (Exception error) { SetStatus(error.Message, true); }
     }
@@ -1889,7 +2010,10 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
+        foreach (var input in _connectionFields) input.IsReadOnly = busy || _terminalOpening || _terminal?.IsConnected == true;
         foreach (var button in _actionButtons) button.IsEnabled = !busy;
+        foreach (var item in _operationButtons) UpdateOperationButton(item.Button, item.Operation);
+        if (_capabilityButton is not null) _capabilityButton.IsEnabled = CanCheckCapabilities;
         if (_preparationButton is not null)
             _preparationButton.IsEnabled = CanPrepare();
         if (!busy && _page == 5 && _sections[5] == 2 && !_terminalAutoAttempted)

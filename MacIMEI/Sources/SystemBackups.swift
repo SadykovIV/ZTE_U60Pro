@@ -107,7 +107,7 @@ struct SystemRestoreTransaction: Codable, Sendable {
 final class SystemBackups {
     static let chunkBytes = 8 * 1024 * 1024
     static let helperHash = "651cdd19a081df9a9fd86f3683eb432cdd84bf1e374453956134425f87e4da65"
-    static let targetNames = ["mmcblk0", "mmcblk0boot0", "mmcblk0boot1"]
+    static let targetNames = StorageHardwareAdapter.targets
     static let pendingName = "system-restore-pending.json"
     let engine: ModemEngine
     let streamer: BackupStreamTransport
@@ -126,8 +126,8 @@ final class SystemBackups {
     static func validate(_ value: SystemInventory) throws {
         try require(value.schema == 1 && value.cid.count == 32 && value.cid.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }, "Неверный CID полной копии")
         try require(validID(value.bootID) && DeviceBackups.validHash(value.layoutHash), "Неверный идентификатор загрузки или разметки")
-        try require(value.firmwareHash.isEmpty || DeviceBackups.supportedModemFirmwareHashes.contains(value.firmwareHash), "Прошивка полной копии не входит в проверенные профили")
-        try require(value.offline || DeviceBackups.supportedModemFirmwareHashes.contains(value.firmwareHash), "Для снимка работающего модема нужна прошивка с проверенной разметкой")
+        try require(value.firmwareHash.isEmpty || StorageHardwareAdapter.supportsImage(value.firmwareHash), "Прошивка полной копии не входит в проверенные профили")
+        try require(value.offline || StorageHardwareAdapter.supportsImage(value.firmwareHash), "Для снимка работающего модема нужна прошивка с проверенной разметкой")
         try require(value.offlineReason.utf8.count <= 4096 && value.devices.map(\.name) == targetNames, "Неверный состав eMMC")
         for device in value.devices {
             try require(device.source == "/dev/" + device.name && device.bytes > 0 && device.bytes <= DeviceBackups.maximumBytes && device.bytes % 512 == 0, "Неверный размер или путь области eMMC")

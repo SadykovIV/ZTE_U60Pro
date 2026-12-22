@@ -11,7 +11,7 @@ public sealed partial class MainWindow
 {
     private readonly List<(Control Control, Func<bool> Available)> _vpnActions = [];
     private bool VpnConnected => !_busy && _snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH" && _terminal?.IsConnected != true && !_terminalOpening && SelectedConnectionMatches();
-    private bool VpnReady => VpnConnected && _snapshot?.VpnPage?.ComponentsReady == true;
+    private bool VpnReady => VpnConnected && _snapshot?.IsRoot != false && _snapshot?.VpnPage?.ComponentsReady == true;
     private Button VpnButton(string title, Func<Task> work, Func<bool> available, bool prominent = false)
     {
         var button = ActionButton(title, work, prominent);
@@ -31,8 +31,15 @@ public sealed partial class MainWindow
         {
             panel.Children.Add(ValueLine("Состояние", _snapshot?.Vpn));
             panel.Children.Add(VpnButton("Обновить состояние VPN", () => ExecuteAsync(ModemOperation.RefreshVpn, (string[]?)null), () => VpnConnected));
-            if (vpn?.ComponentsReady != true)
-                panel.Children.Add(VpnButton("Установить / обновить", () => ExecuteAsync(ModemOperation.InstallVpn, (string[]?)null), () => VpnConnected, true));
+            if (vpn is { Installed: true })
+            {
+                panel.Children.Add(Muted(vpn.CoreRunning ? "Ядро VPN запущено" : "Ядро VPN остановлено"));
+                if (vpn.Configured && vpn.NetworkOk == false) panel.Children.Add(Muted("Проверьте конфигурацию сети VPN"));
+                if (vpn.CableNetwork is not null) panel.Children.Add(ValueLine("Сеть по USB", vpn.CableNetwork));
+                if (vpn.UsesCableController && !vpn.ComponentsReady) panel.Children.Add(Muted("Контроллер VPN требует проверки"));
+            }
+            if (vpn is { ComponentsReady: false, UsesCableController: false })
+                panel.Children.Add(VpnButton("Установить / обновить", () => ExecuteAsync(ModemOperation.InstallVpn, (string[]?)null), () => VpnConnected && _snapshot?.IsRoot != false, true));
             panel.Children.Add(Muted("Установка добавляет контроллер и ядро VPN. Агент и страницы экрана устанавливаются отдельно в своих разделах."));
         });
         AddCard("Профили VPN", "Импорт сохраняет профиль без активации. Выбор профиля применяется также в агенте и на экране модема.", panel =>

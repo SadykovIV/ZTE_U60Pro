@@ -12,6 +12,19 @@ $resourceRoot = Join-Path $projectRoot 'Resources'
 $distRoot = Join-Path $projectRoot 'dist'
 $portableRoot = Join-Path $distRoot "portable$version"
 $sourceRoot = Split-Path -Parent $projectRoot
+$hardwareCatalog = Join-Path $sourceRoot 'ModemAgent/hardware/catalog.json'
+if (Test-Path -LiteralPath $hardwareCatalog -PathType Leaf) {
+    $source = (Get-Content -LiteralPath $hardwareCatalog -Raw -Encoding utf8).Replace("`r`n", "`n")
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $algorithm.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($source))
+        $digest = [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+    } finally { $algorithm.Dispose() }
+    $binding = Join-Path $projectRoot 'src/Research/HardwareCatalog.g.cs'
+    if ((Get-Content -LiteralPath $binding -TotalCount 1) -cne "// Catalog SHA256 $digest") {
+        throw 'Hardware catalog changed. Run tools/generate_hardware_catalog.py before building.'
+    }
+}
 $stageId = [Guid]::NewGuid().ToString("N")
 $stageRoot = Join-Path $distRoot "portable-$version-$stageId.stage"
 $exePath = Join-Path $portableRoot 'ZTE U60Pro Manager.exe'

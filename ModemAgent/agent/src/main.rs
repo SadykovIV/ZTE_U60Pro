@@ -9,6 +9,7 @@ mod csv_utils;
 mod device_ext;
 mod event_bus;
 mod handlers;
+mod hardware;
 mod lan;
 mod logging;
 mod network_ext;
@@ -39,7 +40,8 @@ use event_bus::EventBus;
 use handlers::AppState;
 
 const DEFAULT_THREADS: usize = 4;
-const STARTUP_SCRIPT: &str = "/data/local/tmp/start_zte_agent.sh";
+const STARTUP_SCRIPT: &str = "/data/zte-imei-studio/start_zte_agent.sh";
+const LEGACY_STARTUP_SCRIPT: &str = "/data/local/tmp/start_zte_agent.sh";
 
 fn main() {
     #[cfg(feature = "esim")]
@@ -100,12 +102,54 @@ fn main() {
 
 /// Read `export KEY='value'` out of the startup script.
 fn read_startup_export(key: &str) -> Option<String> {
-    let script = std::fs::read_to_string(STARTUP_SCRIPT).ok()?;
+    use std::fs::OpenOptions;
+    use std::io::{ErrorKind, Read};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let open = |path| OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path);
+    let file = match open(STARTUP_SCRIPT) {
+        Err(error) if error.kind() == ErrorKind::NotFound => open(LEGACY_STARTUP_SCRIPT).ok()?,
+        result => result.ok()?,
+    };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.len() > 65_536 {
+        return None;
+    }
+    let mut script = String::new();
+    file.take(65_537).read_to_string(&mut script).ok()?;
+    if script.len() > 65_536 { return None; }
+    startup_export(&script, key)
+}
+
+fn startup_export(script: &str, key: &str) -> Option<String> {
     let prefix = format!("export {key}=");
-    script.lines().find_map(|line| {
-        line.strip_prefix(&prefix)
-            .map(|v| v.trim_matches(|c| c == '\'' || c == '"').to_string())
-    })
+    let mut matches = script.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let value = matches.next()?;
+    if matches.next().is_some() || value.chars().any(char::is_control) { return None; }
+    if value.starts_with('\'') {
+        let inner = value.strip_prefix('\'')?.strip_suffix('\'')?;
+        let parts: Vec<_> = inner.split("'\\''").collect();
+        return parts.iter().all(|part| !part.contains('\'')).then(|| parts.join("'"));
+    }
+    // Older launchers also used double quotes or a simple unquoted value.
+    if value.starts_with('"') {
+        let mut characters = value.strip_prefix('"')?.strip_suffix('"')?.chars().peekable();
+        let mut decoded = String::new();
+        while let Some(ch) = characters.next() {
+            match ch {
+                '$' | '`' | '"' => return None,
+                '\\' if matches!(characters.peek(), Some('\\' | '$' | '`' | '"')) => {
+                    decoded.push(characters.next()?);
+                }
+                '\\' if characters.peek().is_none() => return None,
+                _ => decoded.push(ch),
+            }
+        }
+        return Some(decoded);
+    }
+    value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-./:=+@%,".contains(&b))
+        .then(|| value.to_owned())
 }
 
 /// One-shot cleanup for features removed from the agent (DoH proxy, SMS
@@ -157,6 +201,17 @@ fn legacy_doh_redirect(server: Option<&str>, noresolv: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod startup_tests {
+    #[test]
+    fn reads_literal_startup_values_and_rejects_ambiguous_assignments() {
+        let read = |line| super::startup_export(line, "K");
+        assert_eq!(read(r"export K=''\''alpha'\''beta'\'''").as_deref(), Some("'alpha'beta'"));
+        assert_eq!(read("export K=' $HOME '").as_deref(), Some(" $HOME "));
+        assert_eq!(read(r#"export K="a\$b\"c""#).as_deref(), Some("a$b\"c"));
+        assert_eq!(read("export K=1234").as_deref(), Some("1234"));
+        for value in ["export K='bad' suffix", "export K='x'\nexport K='y'", "export K=\"$HOME\"", "unset K"] {
+            assert_eq!(read(value), None);
+        }
+    }
     #[test]
     fn removed_doh_cleanup_requires_its_exact_active_redirect() {
         assert!(super::legacy_doh_redirect(Some("127.0.0.1#5353"), Some("1")));

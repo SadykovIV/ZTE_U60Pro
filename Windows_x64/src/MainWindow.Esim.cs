@@ -27,13 +27,15 @@ public sealed partial class MainWindow
     private bool _esimCardChecked, _esimChecking;
     private EsimCardStatus? _esimCard;
     private string? _esimCardTarget;
-    private string EsimTarget() => $"{_snapshot?.IpAddress}|{_snapshot?.Serial}|{_snapshot?.ConnectionMode}|{_snapshot?.IsConnected}|{_esimSelectedTarget}|{_esimSnapshot?.Eid}";
+    private string EsimTarget() => $"{_snapshot?.SessionId}|{_snapshot?.IpAddress}|{_snapshot?.Serial}|{_snapshot?.ConnectionMode}|{_snapshot?.IsConnected}|{_esimSelectedTarget}|{_esimSnapshot?.Eid}";
     private string _esimStatus = "Прочитайте профили, чтобы разрешить изменения.";
 
     private void BuildEsim()
     {
         AddCard("SIM-карта", "Приложение проверяет SIM-карты и показывает доступные eUICC. Профили обычной SIM и штатной закрытой eSIM недоступны.", panel =>
         {
+            if (_snapshot?.IsRoot == false)
+                panel.Children.Add(Muted("Для проверки SIM нужен SSH с правами root. Проверку выполняет временный агент на модеме."));
             panel.Children.Add(Muted("Карта подтверждается чтением EID и профилей. Загрузка использует интернет компьютера."));
             panel.Children.Add(Muted("Для включения профиля выберите соответствующую карту в разделе SIM модема и обновите список. Приложение не переключает SIM-карты автоматически."));
             _esimCardStatus = Muted(EsimCardLabel()); _esimCardStatus.Name = "EsimCardType"; panel.Children.Add(_esimCardStatus);
@@ -48,6 +50,10 @@ public sealed partial class MainWindow
             // This local journal remains available while the card operation is running.
             var journal = new Button { Name = "EsimJournal", Content = Localization.Translate("Журнал eSIM"), Background = Elevated, Foreground = Foreground, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0), Padding = new Thickness(13, 8), Margin = new Thickness(0, 0, 8, 7) };
             journal.Click += async (_, _) => await ShowEsimJournalAsync(); reads.Children.Add(journal); panel.Children.Add(reads);
+            if (!_esimChecking)
+                foreach (var slot in _esimTargets)
+                    panel.Children.Add(ValueLine(EsimTargets.Title(slot.Target), Localization.Translate(slot.CardDescription)
+                        + (slot.NetworkSelected == true ? " · " + Localization.Translate("Выбрана для мобильной связи") : "")));
             var choices = _esimTargets.Where(x => x.Confirmed).ToArray();
             _esimTargetPicker = null;
             if (choices.Length > 1 || (!_esimDiscoveryComplete && choices.Length > 0))
@@ -68,7 +74,11 @@ public sealed partial class MainWindow
                 };
                 panel.Children.Add(_esimTargetPicker);
             }
-            else if (_esimSelectedTarget is not null) panel.Children.Add(Muted(EsimTargets.Title(_esimSelectedTarget)));
+            else if (_esimTargets.Count == 0 && _esimSelectedTarget is not null) panel.Children.Add(Muted(EsimTargets.Title(_esimSelectedTarget)));
+            if (_esimSnapshot is not null && !_esimChecking && !_esimOperations.Contains("enable"))
+                panel.Children.Add(Muted(_esimTargets.FirstOrDefault(x => x.Target == _esimSelectedTarget)?.NetworkSelected == false
+                    ? "Эта карта не выбрана для мобильной связи. Переключение её профилей недоступно."
+                    : "В текущем режиме переключение профилей недоступно."));
             if (_esimSnapshot is not null) panel.Children.Add(Muted("EID · " + EsimValidation.Mask(_esimSnapshot.Eid)));
             if (_esimSnapshot is { Profiles.Count: 0 }) panel.Children.Add(Muted("На карте пока нет профилей."));
             _esimProfiles = new ListBox { Name = "EsimProfiles", MinHeight = 88, MaxHeight = 270, Background = Elevated, Foreground = Foreground };
@@ -131,7 +141,7 @@ public sealed partial class MainWindow
     private void UpdateEsimAvailability()
     {
         if (_page != 8) return;
-        bool connected = _snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH" && SelectedConnectionMatches();
+        bool connected = CurrentSsh && _snapshot?.IsRoot != false;
         bool available = !_busy && connected && _terminal?.IsConnected != true && !_terminalOpening;
         bool writes = available && _esimAuthorized && _esimSnapshot is not null && _esimSelectedTarget == _esimSnapshot.Target && _esimCardTarget == EsimTarget();
         if (_esimCardStatus is not null) _esimCardStatus.Text = Localization.Translate(EsimCardLabel());
@@ -201,7 +211,7 @@ public sealed partial class MainWindow
     }
     private async Task RunEsimUiAsync(EsimRequest request)
     {
-        if (_busy || !RequireSelectedConnection()) return;
+        if (_busy || _snapshot?.IsRoot == false || !RequireSelectedConnection()) return;
         if (request.Operation is "download" or "enable" or "delete" && (!_esimAuthorized || !_esimOperations.Contains(request.Operation) || request.Target != _esimSelectedTarget || _esimCardTarget != EsimTarget())) return;
         var binding = EsimTarget();
         _esimAuthorized = false; _esimCard = null; _esimCardChecked = true; _esimChecking = true;
@@ -235,6 +245,9 @@ public sealed partial class MainWindow
                 if (request.Operation == "enable" && (result.ModemVerified != true || result.RadioRestored != true)) throw new EsimException("postcondition_failed");
                 EsimValidation.Operations(result.Operations, card.Kind == "euicc_confirmed");
                 _esimSnapshot = result.Snapshot; _esimCard = card; _esimOperations = result.Operations!;
+                _esimTargets = _esimTargets.Select(item => item.Target == _esimSelectedTarget
+                    ? item with { Snapshot = result.Snapshot, Card = card, NetworkSelected = result.NetworkSelected, Operations = _esimOperations }
+                    : item).ToArray();
             }
             _esimCardTarget = EsimTarget(); _esimAuthorized = _esimSnapshot is not null;
             if (_esimSnapshot?.Profiles.Any(p => p.Iccid == _esimSelected) != true) _esimSelected = null;
@@ -245,6 +258,7 @@ public sealed partial class MainWindow
         catch (Exception error)
         {
             _esimAuthorized = false; _esimTargets = []; _esimSelectedTarget = null; _esimDiscoveryComplete = false; _esimOperations = []; _esimCard = null; _esimSnapshot = null; _esimSelected = null;
+            await ReloadFailedOperationSnapshotAsync(true);
             var code = error is EsimException esim ? esim.Code : "operation_failed";
             _esimStatus = Localization.Translate(EsimDiagnostics.FailureMessage(code)) + " " + Localization.Translate("Код: {code}. Подробности — в журнале eSIM.").Replace("{code}", code, StringComparison.Ordinal);
         }

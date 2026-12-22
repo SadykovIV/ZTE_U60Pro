@@ -2,7 +2,7 @@ export const ruCore: Record<string, string> = {
   "This section could not be opened": "Не удалось открыть раздел",
   "Reload the page and try again. You can also open another section.": "Обновите страницу и попробуйте ещё раз. Другие разделы остаются доступны.",
   "Reload page": "Обновить страницу",
-  "U60 Pro — modem dashboard": "U60 Pro — управление модемом",
+  "Modem dashboard": "Панель модема",
   "Language": "Язык",
   "Home": "Главная",
   "Signal": "Сигнал",

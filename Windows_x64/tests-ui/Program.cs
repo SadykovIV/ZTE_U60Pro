@@ -99,6 +99,38 @@ await session.Dispatch(()=> {
  foreach(var language in new[]{"ru","en"})
  {
   Localization.SetLanguage(language,persist:false);
+  var measurements = new FakeModem { Snapshot = new(true, "Fixture", ConnectionMode:"SSH", IsRoot:false, SessionId:Guid.NewGuid()) };
+  var capabilityWindow = new MainWindow(measurements, persistPreferences:false);
+  capabilityWindow.Show(); Pump();
+  NamedClick(capabilityWindow,"Navigation7"); NamedClick(capabilityWindow,"Section7-2");
+  Check(measurements.Events.Count==0 && measurements.Operations==0, language+" capability page never initiates a request");
+  NamedClick(capabilityWindow,"CheckCapabilities");
+  Check(measurements.Events.SequenceEqual(["capabilities"]) && measurements.Operations==0 &&
+        capabilityWindow.GetLogicalDescendants().OfType<Expander>().Count(e=>e.Name?.StartsWith("Capability_")==true)==2,
+        language+" non-root capability check uses a dedicated read only");
+  NamedClick(capabilityWindow,"Capabilities_unknown");
+  Check(capabilityWindow.GetLogicalDescendants().OfType<Expander>().Single(e=>e.Name?.StartsWith("Capability_")==true).Name=="Capability_vpn",
+        language+" unknown result filter");
+  measurements.AllowRefresh = true;
+  NamedClick(capabilityWindow,"Section7-1");
+  FindButton(capabilityWindow,"Обновить").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+  NamedClick(capabilityWindow,"RefreshPage");
+  Check(measurements.Requests.Count==2 && measurements.Requests.All(r=>r.Operation==ModemOperation.RefreshMemory), language+" both memory refresh buttons use the independent measurement");
+  measurements.Requests.Clear();
+  NamedClick(capabilityWindow,"Navigation0"); NamedClick(capabilityWindow,"Section0-2");
+  Check(FindButton(capabilityWindow,"Проверить агент").IsEnabled && !FindButton(capabilityWindow,"Установить / обновить").IsEnabled,language+" non-root user can inspect the agent but cannot install it");
+  NamedClick(capabilityWindow,"Section0-0");
+  capabilityWindow.GetLogicalDescendants().OfType<TextBox>().Single(b=>b.Tag as string=="host").Text="192.0.2.104"; Pump();
+  Check(Get(capabilityWindow,"_capabilities")==null && !((DeviceSnapshot)Get(capabilityWindow,"_snapshot")!).IsConnected,
+        language+" changing host clears current result and connection");
+  capabilityWindow.GetLogicalDescendants().OfType<TextBox>().Single(b=>b.Tag as string=="host").Text=measurements.Settings.Host; Pump();
+  ((Task)typeof(MainWindow).GetMethod("ReloadSnapshotAsync",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(capabilityWindow,null)!).GetAwaiter().GetResult(); Pump();
+  Check(!((DeviceSnapshot)Get(capabilityWindow,"_snapshot")!).IsConnected,language+" returning to an edited address does not revive stale SSH");
+  measurements.AllowDiagnostics = true;
+  NamedClick(capabilityWindow,"Section0-1");
+  FindButton(capabilityWindow,"Сохранить логи и журналы").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+  Check(measurements.Requests.Single().Parameters?["local_only"]=="true",language+" disconnected export never queries a previously selected modem");
+  capabilityWindow.Close(); Pump();
   var policyModem=new FakeModem{AllowPreparation=true,AllowRefresh=true,AllowFirmwarePolicy=true,ConnectSuccess=true};
   var policyWindow=new MainWindow(policyModem,persistPreferences:false);policyWindow.Show();Pump();
   Check(!policyWindow.GetLogicalDescendants().OfType<CheckBox>().Any(c=>c.Name=="SkipFirmwareCheck"),language+" compatibility is automatic; no global firmware override");
@@ -304,7 +336,7 @@ await session.Dispatch(()=> {
   Check(window.GetLogicalDescendants().OfType<Button>().Any(b=>b.Content?.ToString()==Localization.Translate("Журнал действий")),language+" action journal stays in administration");
   Check(!window.GetLogicalDescendants().OfType<Button>().Any(b=>b.Content?.ToString()==Localization.Translate("Проверить доступы")),language+" access inspection moved without moving account management");
   NamedClick(window,"Section6-2");Check(FindButton(window,"Обновить журнал").IsEnabled,language+" administration journal remains available offline");
-  NamedClick(window,"Navigation7");Check(!window.GetLogicalDescendants().OfType<Button>().Any(b=>b.Content?.ToString()==Localization.Translate("Диагностика")),language+" modem information has only information and memory");
+  NamedClick(window,"Navigation7");Check(!window.GetLogicalDescendants().OfType<Button>().Any(b=>b.Content?.ToString()==Localization.Translate("Диагностика")),language+" diagnostics remains separate from information, memory and capabilities");
   Set(window,"_snapshot",new DeviceSnapshot(true,"Подключено по SSH",ConnectionMode:"SSH"));
   Set(window,"_page",5);((int[])Get(window,"_sections")!)[5]=2;Set(window,"_terminalAutoAttempted",true);
   Set(window,"_terminalText",string.Join('\n',Enumerable.Range(1,160).Select(i=>"row "+i.ToString("D3")+" "+new string('x',130))));Render(window);
@@ -534,7 +566,11 @@ await session.Dispatch(()=> {
  NamedClick(panel,"Section0-0");
  FindButton(panel,"Подключиться").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
  Check(diagnostics.Requests.Last().Operation==ModemOperation.Connect&&!diagnostics.Requests.Last().Parameters!.ContainsKey("mode")&&!diagnostics.Requests.Last().Parameters!.ContainsKey("web_password")&&!diagnostics.Requests.Last().Parameters!.ContainsKey("agent_password"),"ordinary connection is SSH-only with no Web/agent auth parameters");
- NamedClick(panel,"Navigation5");Check(FindButton(panel,"Проверить утилиты").IsEnabled,"diagnostic utility maintenance remains in Applications");
+ NamedClick(panel,"Navigation5");Check(!FindButton(panel,"Проверить утилиты").IsEnabled,"offline utility check waits for SSH");
+ Set(panel,"_snapshot",new DeviceSnapshot(true,"Synthetic SSH",ConnectionMode:"SSH"));
+ var appForm=(Dictionary<string,string>)Get(panel,"_form")!;
+ appForm["host"]=diagnostics.Settings.Host;appForm["key_path"]=diagnostics.Settings.KeyPath;appForm["known_hosts_path"]=diagnostics.Settings.KnownHostsPath;
+ Render(panel);Check(FindButton(panel,"Проверить утилиты").IsEnabled,"connected diagnostic utility maintenance remains in Applications");
  panel.Close();Pump();
 },CancellationToken.None);
 Check(before.AsSpan().SequenceEqual(SHA256.HashData(File.ReadAllBytes(lockPath))),"Windows publication lock unchanged");
@@ -561,8 +597,15 @@ internal sealed class FakeModem:IModemService {
  public Task<ZteImeiStudio.Windows.Esim.EsimResult> RunEsimAsync(ZteImeiStudio.Windows.Esim.EsimRequest request,IProgress<string>? progress,CancellationToken ct=default){EsimCalls++;throw new Exception("Unexpected eSIM");}
  public ConnectionSettingsSnapshot? PreparedSettings;public Action? OnPrepare;public ConnectionSettingsSnapshot Settings=new(); public ConnectionSettingsSnapshot GetConnectionSettings()=>Settings;
  public int Operations{get;private set;} public bool AllowPreparation,AllowDiagnostics,AllowBackupCheck,BackupCheckSuccess=true,AllowRefresh,ConnectSuccess,ThrowPrepare,PrepareSuccess;public DeviceSnapshot Snapshot=new(false,"Нет подключения");public List<string> Events=[];public List<OperationRequest> Requests=[];public IReadOnlyDictionary<string,string>? ResearchParameters;
+ public Task<ModemCapabilities> CheckCapabilitiesAsync(IProgress<ResearchProgress>? progress,CancellationToken ct=default)
+ {
+    Events.Add("capabilities");
+    var label=new ResearchText("Проверка","Check");
+    return Task.FromResult(new ModemCapabilities(DateTimeOffset.UtcNow,null,true,true,[
+        new("vpn",label,"unknown",[label],label),new("agent",label,"blocked",[label],label)]));
+ }
  public Task<DeviceSnapshot> GetDeviceSnapshotAsync(CancellationToken ct=default)=>Task.FromResult(Snapshot);
- public Task<OperationResult> RunAsync(OperationRequest request,CancellationToken ct=default){Operations++;Requests.Add(request);if(AllowFirmwarePolicy&&request.Operation is (ModemOperation.CancelImei or ModemOperation.InstallCustomAgent or ModemOperation.InstallAgent or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization))return Task.FromResult(new OperationResult(true,"Synthetic agent updated"));if(AllowRefresh&&request.Operation is ModemOperation.Connect or ModemOperation.RefreshDevice){if(request.Operation==ModemOperation.Connect&&ConnectSuccess){Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",Status="Synthetic SSH ready"};Settings=Settings with{Host=request.Parameters!["host"],KeyPath=request.Parameters["key_path"],KnownHostsPath=request.Parameters["known_hosts_path"]};}return Task.FromResult(new OperationResult(request.Operation==ModemOperation.RefreshDevice||ConnectSuccess,ConnectSuccess?"Synthetic SSH ready":"Закреплённый SSH host key не найден."));}if(AllowBackupCheck&&request.Operation==ModemOperation.VerifyBackupKey)return Task.FromResult(new OperationResult(BackupCheckSuccess,BackupCheckSuccess?"Ключ и формат бэкапа подтверждены. Это не разрешает восстановление или установку компонентов.":"Не удалось подтвердить ключ или формат архива бэкапа.",Values:BackupCheckSuccess?new Dictionary<string,string>{{"backup_firmware","FLY_CN_MU5250V1.0.0B13"},{"backup_inner","BD_FLYMODEMMU5250V1.0.0B28"},{"backup_entries","1"},{"backup_sha256",new string('a',64)}}:null));if(AllowDiagnostics&&request.Operation is ModemOperation.DiscoverConnections or ModemOperation.EnableDiagnosticAdb or ModemOperation.RefreshAccess or ModemOperation.ExportDiagnostics or ModemOperation.SetAdbEnabled or ModemOperation.RefreshAdbState or ModemOperation.Connect)return Task.FromResult(new OperationResult(false,"Synthetic diagnostic response; no device."));if(AllowPreparation&&request.Operation==ModemOperation.CancelComponentCleanup){Snapshot=Snapshot with{PreparationPending=false,ComponentCleanupPending=false,IsConnected=false};if(PreparedSettings is{} cancelledReady)Settings=cancelledReady;OnPrepare?.Invoke();return Task.FromResult(new OperationResult(true,"Synthetic cancelled"));}if(AllowPreparation&&request.Operation==ModemOperation.PrepareSsh){Events.Add("prepare");Snapshot=Snapshot with{PreparationPending=!PrepareSuccess};if(PreparedSettings is{} ready){Settings=ready;Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",IpAddress=ready.Host};}OnPrepare?.Invoke();if(ThrowPrepare)throw new IOException("Synthetic preparation interruption");return Task.FromResult(new OperationResult(PrepareSuccess,PrepareSuccess?"Synthetic preparation complete":"Synthetic preflight refused; no writes."));}throw new Exception("Unexpected modem operation");}
+ public Task<OperationResult> RunAsync(OperationRequest request,CancellationToken ct=default){Operations++;Requests.Add(request);if(AllowFirmwarePolicy&&request.Operation is (ModemOperation.CancelImei or ModemOperation.InstallCustomAgent or ModemOperation.InstallAgent or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization))return Task.FromResult(new OperationResult(true,"Synthetic agent updated"));if(AllowRefresh&&request.Operation==ModemOperation.RefreshMemory)return Task.FromResult(new OperationResult(true,"Memory refreshed"));if(AllowRefresh&&request.Operation is ModemOperation.Connect or ModemOperation.RefreshDevice){if(request.Operation==ModemOperation.Connect&&ConnectSuccess){Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",Status="Synthetic SSH ready"};Settings=Settings with{Host=request.Parameters!["host"],KeyPath=request.Parameters["key_path"],KnownHostsPath=request.Parameters["known_hosts_path"]};}return Task.FromResult(new OperationResult(request.Operation==ModemOperation.RefreshDevice||ConnectSuccess,ConnectSuccess?"Synthetic SSH ready":"Закреплённый SSH host key не найден."));}if(AllowBackupCheck&&request.Operation==ModemOperation.VerifyBackupKey)return Task.FromResult(new OperationResult(BackupCheckSuccess,BackupCheckSuccess?"Ключ и формат бэкапа подтверждены. Это не разрешает восстановление или установку компонентов.":"Не удалось подтвердить ключ или формат архива бэкапа.",Values:BackupCheckSuccess?new Dictionary<string,string>{{"backup_firmware","FLY_CN_MU5250V1.0.0B13"},{"backup_inner","BD_FLYMODEMMU5250V1.0.0B28"},{"backup_entries","1"},{"backup_sha256",new string('a',64)}}:null));if(AllowDiagnostics&&request.Operation is ModemOperation.DiscoverConnections or ModemOperation.EnableDiagnosticAdb or ModemOperation.RefreshAccess or ModemOperation.ExportDiagnostics or ModemOperation.SetAdbEnabled or ModemOperation.RefreshAdbState or ModemOperation.Connect)return Task.FromResult(new OperationResult(false,"Synthetic diagnostic response; no device."));if(AllowPreparation&&request.Operation==ModemOperation.CancelComponentCleanup){Snapshot=Snapshot with{PreparationPending=false,ComponentCleanupPending=false,IsConnected=false};if(PreparedSettings is{} cancelledReady)Settings=cancelledReady;OnPrepare?.Invoke();return Task.FromResult(new OperationResult(true,"Synthetic cancelled"));}if(AllowPreparation&&request.Operation==ModemOperation.PrepareSsh){Events.Add("prepare");Snapshot=Snapshot with{PreparationPending=!PrepareSuccess};if(PreparedSettings is{} ready){Settings=ready;Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",IpAddress=ready.Host};}OnPrepare?.Invoke();if(ThrowPrepare)throw new IOException("Synthetic preparation interruption");return Task.FromResult(new OperationResult(PrepareSuccess,PrepareSuccess?"Synthetic preparation complete":"Synthetic preflight refused; no writes."));}throw new Exception("Unexpected modem operation");}
  public Task<ResearchReport> CollectFirmwareResearchAsync(IReadOnlyDictionary<string,string> parameters,IProgress<ResearchProgress>? progress,CancellationToken ct=default){if(!AllowPreparation&&!AllowDiagnostics)throw new Exception("Unexpected research");ResearchParameters=parameters;Events.Add("research");return Task.FromResult(new ResearchReport(1,"fixture",DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,"partial","ADB",null,"test",7,[],[],[],BindingStrength:"transport-only"));}
  public Task<ResearchReport> CollectPreparationResearchAsync(IReadOnlyDictionary<string,string> parameters,IProgress<ResearchProgress>? progress,CancellationToken ct=default){ResearchParameters=parameters;Events.Add("bootstrap-research");return Task.FromResult(new ResearchReport(1,"fixture",DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,"partial","ADB",null,"test",7,[],[],[],BindingStrength:"transport-only"));}
  public Task<IReadOnlyList<BackupInfo>> ListBackupsAsync(CancellationToken ct=default)=>Task.FromResult<IReadOnlyList<BackupInfo>>([]);

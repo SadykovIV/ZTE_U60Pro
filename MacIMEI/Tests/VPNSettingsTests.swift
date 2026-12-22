@@ -68,6 +68,9 @@ private final class Remote: RemoteTransport {
                 let stderr = errors.fileHandleForReading.readDataToEndOfFile()
                 if process.terminationStatus != 0 { return .init(status: process.terminationStatus, stdout: Data(), stderr: stderr) }
             }
+            if action == "cable_status" {
+                return result(#"{"ok":true,"data":{"schema_version":1,"network":"lan","port":"ecm0","attached":false,"can_enable":true,"reason":""}}"#)
+            }
             if action == "configure_wifi" {
                 try check(locked, "Mutation has no common remote lock")
                 try check(command.contains(cid) && command.contains(boot) && command.contains(VPNSettingsManager.helperHash), "Mutation not bound to target and pinned helper")
@@ -416,6 +419,32 @@ private final class Fixture {
             try check(f.remote.payload["desired_ssid"] as? String == "ZTE-VPN", "Legacy controller allowed mutation")
         }
 
+        try test("Verified cable controller is compatible and keeps LAN separate from VPN") {
+            let f = try Fixture()
+            f.remote.installedHelperHash = VPNSettingsManager.cableHelperHash
+            let checkup = try f.manager.inspect()
+            try check(checkup.helperReady && !checkup.canInstallController && checkup.cable == .main, "Cable controller misidentified")
+            try check(f.remote.requests.compactMap { $0["action"] as? String } == ["status","cable_status"], "Unexpected commands")
+            f.remote.helperLayoutReady = false
+            let damaged = try f.manager.inspect()
+            try check(!damaged.helperReady && !damaged.canInstallController, "Broken layout must not trigger downgrade")
+            f.remote.installedHelperHash = VPNSettingsManager.helperHash
+            try rejects { _ = try f.manager.request(["action":"cable_status"]) }
+        }
+        try test("USB mode rejects incompatible or ambiguous responses") {
+            var r: [String: Any] = ["schema_version":1,"network":"guest","port":"ecm0","attached":false,"can_enable":false,"reason":"vpn_wait"]
+            try check(VPNCableState.decode(r) == .blocked, "Fail-closed guest was shown as active")
+            r["attached"] = true
+            try check(VPNCableState.decode(r) == .unknown, "Inconsistent response accepted")
+            r["reason"] = ""; r["can_enable"] = true
+            try check(VPNCableState.decode(r) == .guest, "Attached guest was not detected")
+            r["port"] = "eth0"
+            try check(VPNCableState.decode(r) == .unknown, "Arbitrary WAN port shown as USB")
+            r["port"] = NSNull(); r["reason"] = "no_port"; r["attached"] = false; r["can_enable"] = false
+            try check(VPNCableState.decode(r) == .noPort, "Missing port shown as LAN")
+            r["reason"] = "unsupported"
+            try check(VPNCableState.decode(r) == .unknown, "Unexpected reason accepted")
+        }
         try test("Unknown helper remains rejected even for status") {
             let f = try Fixture(); f.remote.installedHelperHash = String(repeating: "0", count: 64)
             try rejects { _ = try f.manager.request(["action": "status"]) }

@@ -1,4 +1,4 @@
-# Сборка ZTE U60Pro Manager 1.32
+# Сборка ZTE U60Pro Manager 1.32.1
 
 
 Сборка не использует приватный рабочий проект, бэкапы или подключённый модем.
@@ -36,7 +36,7 @@ SSClash в нём нет. Лицензии входят в комплект, с�
 `build.py` последовательно собирает runtime eSIM (lpac/bridge), расширение экрана, VPN-контроллер, агент eSIM,
 веб-панель, C-помощники и `zte-timeout`, обновляет зависимые SHA-256 и собирает `.app`/ZIP. Три помощника IMEI компилируются из текущих C-исходников до синхронизации Windows. Команда `python3 MacIMEI/DeviceHelpers/build.py --check` сверяет исходники, общий заголовок и файлы ELF с манифестом сборки. Оба клиента упаковывают помощники с одним набором SHA-256.
 Пути домашнего каталога в Rust и Swift переназначаются перед компиляцией.
-Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.32-arm64.zip` и `build-manifest.json`.
+Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.32.1-arm64.zip` и `build-manifest.json`.
 Rust-рецепт использует offline-сборку после `cargo fetch --locked`; для первой сборки нужен доступ к закреплённым crates. Сборка подписывается ad-hoc; сертификат разработчика и нотарификация не требуются.
 
 Проверка ABI расширения на исходном UI необязательна для повторной сборки:
@@ -47,13 +47,13 @@ Rust-рецепт использует offline-сборку после `cargo fe
 ## Windows x64
 
 На Windows нужен .NET SDK 10, Python 3 для получения зависимостей и PowerShell.
-После сборки модемных компонентов командой `python3 tools/build.py --modem-only` на macOS или Linux перенесите подготовленное дерево на Windows. Для сборки из исходников на одном компьютере с Windows можно также извлечь каталог `Resources` из соответствующего portable ZIP 1.32 в `Windows_x64/Resources`. В обоих случаях сборочный скрипт сверяет файлы с манифестами.
+После сборки модемных компонентов командой `python3 tools/build.py --modem-only` на macOS или Linux перенесите подготовленное дерево на Windows. Для сборки из исходников на одном компьютере с Windows можно также извлечь каталог `Resources` из соответствующего portable ZIP 1.32.1 в `Windows_x64/Resources`. В обоих случаях сборочный скрипт сверяет файлы с манифестами.
 
 ```powershell
 .\Windows_x64\build.cmd
 ```
 
-Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.32-Windows-x64-portable.zip`.
+Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.32.1-Windows-x64-portable.zip`.
 Готовому приложению SDK, Python и отдельно установленная .NET не нужны.
 Не удаляйте `Resources` рядом с EXE. Для USB ADB может понадобиться драйвер ZTE.
 EXE не подписан сертификатом. Версии NuGet закреплены lock-файлами.
@@ -127,8 +127,19 @@ python3 tools/audit_public.py
 После сборки обеих платформ:
 
 ```sh
-python3 tools/package_release.py --apps-and-agent --output-dir release/1.32 --previous-release v1.31 --build-source-commit "$(git rev-parse HEAD)"
-python3 tools/audit_public.py --artifacts --artifact-dir release/1.32
+python3 tools/package_release.py --apps-and-agent --output-dir release/1.32.1 --previous-release v1.32 --build-source-commit "$(git rev-parse HEAD)"
+(cd release/1.32.1 && shasum -a 256 ZTE-* > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+python3 tools/audit_public.py --artifacts --artifact-dir release/1.32.1
 ```
 
-В пустой каталог записываются два ZIP программы и архив агента. Упаковщик проверяет хэши исходников, ресурсов и обеих сборок. Исходники выпуска доступны в [теге v1.32](https://github.com/SadykovIV/ZTE_U60Pro/tree/v1.32). Закреплённые сборочные зависимости и исходники сторонних библиотек остаются доступны в [выпуске 1.29](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.29).
+В пустой каталог записываются два ZIP программы и архив агента. Упаковщик проверяет хэши исходников, ресурсов и обеих сборок. Исходники выпуска доступны в [теге v1.32.1](https://github.com/SadykovIV/ZTE_U60Pro/tree/v1.32.1). Закреплённые сборочные зависимости и исходники сторонних библиотек остаются доступны в [выпуске 1.29](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.29).
+
+### Исходники предварительного выпуска 1.32.1
+
+Для сборки используйте файлы из тега `v1.32.1`. Вложенный в ресурсы
+`Esim/eSIM-sources.tar.gz` сопровождает компоненты модема. В нём также
+остались более ранние копии `MacIMEI/Sources/VPNSettings.swift`,
+`Windows_x64/sync_public_resources.py` и `tools/dependencies.json`.
+Не распаковывайте их поверх рабочей копии. Хэши исходников обоих клиентов
+сверены с манифестами сборки. Исходники агента и контроллера VPN в архиве
+сверены с репозиторием.

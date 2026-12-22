@@ -10,8 +10,8 @@
   "dropbear-LICENSE.txt": "a99ce657d790b761c132ee7e0de18edb437ae6361e536d991c6a12f36e770445",
   "dropbear-libtomcrypt-LICENSE.txt": "8f196cb13afd271f5e267fd29543fc454596382ad580e7592709492843996ac8",
   "dropbear-libtommath-LICENSE.txt": "2fa64b163659f41965c9815882a8296d3d03ff546b76153e11445f9bdecf955a",
-  "provenance.json": "1b4289269bd26b4d7d8036f6b5ff61f80034435e45b0e2b6c23878ea98951815",
+  "provenance.json": "367b84dd37f27cc623504b5e63c6e2e317385182357013dd3b1ed816acf409aa",
   "setup-agent.sh": "221672470ab2ab11bc46c0db342566c5bd6d0ae891102f8e6948389746fa1206",
   "start_zte_imei_studio.sh": "77e72038dba80e4a94f06cceaffb3f387ead79bdee4fc8aab659ed73c097133c",
-  "zte-agent": "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf"
+  "zte-agent": "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380"
 }

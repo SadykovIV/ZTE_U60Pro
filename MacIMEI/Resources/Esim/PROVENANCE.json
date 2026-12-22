@@ -1,6 +1,6 @@
 {
-  "agent_version": "2.12.0",
-  "agent_sha256": "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf",
+  "agent_version": "2.13.0-preview.2",
+  "agent_sha256": "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380",
   "lpac_version": "2.3.0 + pinned stdio backports",
   "lpac_commit": "c2fcf5e4b21c712d54e35a11da2ad9ad134fb821",
   "lpac_linux_sha256": "32e7ff567cc38ff3522a02f71c0b9d4df2d5c745dbe664ee94655d737fdef478",
@@ -62,8 +62,8 @@
     "source_ref": "8ce1a853b7ddaafbc84e4227a37dab077e7989f4",
     "sha256": "0337b3e6e9f2b4715554e3574f5e1a758ebeedc069a84606ee61b681892e8b4c"
   },
-  "source_archive_files": 527,
-  "source_archive_sha256": "2cf43f69b6698d92413112b5fd181d0b107701477097e9ca7f9468a586fa21da",
+  "source_archive_files": 538,
+  "source_archive_sha256": "bc4d8dcaf6c7a8dbce9f2723199860b139b976bebd5541dcfdc31eef3cce2f0a",
   "gsma_pem_sha256": "7364a2ac4d2b5f77c1b83ee7e1c535e8fc806c67ee42e73ad97c35464d203477",
   "gsma_roots": [
     {

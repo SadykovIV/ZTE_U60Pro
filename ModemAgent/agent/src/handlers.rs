@@ -339,6 +339,16 @@ pub fn system_kill_bloat(_state: &AppState, body: &[u8]) -> (u16, Value) {
     }
 }
 
+/// GET /api/capabilities — a passive snapshot, independent of dashboard polling.
+pub fn capabilities(state: &AppState) -> (u16, Value) {
+    crate::hardware::snapshot(
+        &state.dash.firmware,
+        &state.radio,
+        &state.dash.wan,
+        &state.dash.thermal,
+    )
+}
+
 /// GET /api/dashboard — batch endpoint aggregating all dashboard data.
 ///
 /// This is the app's heartbeat: Home, Signal and Modem/Data all read it rather

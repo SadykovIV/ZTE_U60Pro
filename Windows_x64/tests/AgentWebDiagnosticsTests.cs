@@ -34,6 +34,17 @@ static class AgentWebDiagnosticsTests
         }
         foreach(var pair in new[]{("timeout",(Exception)new TaskCanceledException()),("refused",new HttpRequestException("fixture",new SocketException((int)SocketError.ConnectionRefused)))})
         {using var client=new HttpClient(new Wire(0,"",pair.Item2));Check((await AgentWebDiagnostics.ProbeAsync(AgentWebDiagnostics.Address("192.168.0.1"),client)).Code==pair.Item1,"Typed HTTP transport failure "+pair.Item1);}
+        foreach (var (first, lan, second, attempts) in new[] {
+            ("timeout","200","200",2), ("timeout","200","timeout",2), ("timeout","503","200",1),
+            ("401","200","200",1), ("302","200","200",1) })
+        {
+            var calls=0;
+            var result=await AgentWebDiagnostics.CollectAsync("192.168.0.1",
+                (_,_)=>Task.FromResult($"AGENT_WEB loopback 200 yes\nAGENT_WEB lan {lan} yes\n"),
+                (_,_)=>Task.FromResult(new AgentWebObservation(++calls==1 ? first : second,true)));
+            Check(calls==attempts && result.Computer.Code==(attempts==2 ? second : first),
+                $"Bounded computer retry for {first} with LAN {lan} and follow-up {second}");
+        }
         var ssh=await AgentWebDiagnostics.CollectAsync("192.168.0.1",(_,_)=>throw new IOException("SSH failed"),(_,_)=>Task.FromResult(new AgentWebObservation("200",true)));
         Check(ssh.Loopback.Code=="ssh-unavailable"&&ssh.Computer.Available&&ssh.Warning is null,"SSH failure preserves independent PC success");
         var invalid=await AgentWebDiagnostics.CollectAsync("bad",(_,_)=>throw new Exception("unexpected SSH"),(_,_)=>throw new Exception("unexpected HTTP"));

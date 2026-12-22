@@ -63,9 +63,6 @@ public sealed partial class DeviceFeatureService
     private const string LauncherRoot = "/data/zte-launcher";
     private const string LauncherManifestHash = "fc6d16d62a81e07bcad225fe588568153816a1df22b3d2a9aba80d5fdb5b13bb";
     private static readonly string[] LauncherNames = ["launcher.so", "launcher-run.sh", "launcher-watch.sh", "launcher-service.sh", "launcher-start.sh", "launcher.sha256", "install-launcher.sh"];
-    private static readonly HashSet<string> UiHashes = ["e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9", "16eb92e27f54b5cf5c6b316a6e7a62b782053a2a609d0d4904a7f08a7bc0afa4", "8d2ebbde880934f52195ad9595815d728f7aa4671bb0633d5a5149b09467ae90", "d6c3cd409705d5aa9c12185c84074513b159088025f005da7dbf01c51e3c3715", "dbe6eadc92d43a0cd7206264f9d75ab242df90e88c02ee2ba3ac65598b58523e", "0db2294b3e428fb53f4b6b725063ad8ffd9c396e5a27c54452f0ea479fa78f3b", "d7aab64cafb5d0ec5c9479c3247a2e504c6ab76dd192cf8de997fc12f5d213fe", "83c2623f4a7a87816466ba9e1eeae1da24384b7ff6e8c972e9df836495103c55"];
-    private static readonly HashSet<string> InitHashes = ["a30da6481637f1fd94e037373d406e574be7e722937a4965325086740be67e35", "0a462f4021b1306ac5fbf074a674bae9fef952f240436a47468c0126c5d41b50"];
-
     public async Task<LauncherStatus> GetLauncherStatusAsync(CancellationToken ct = default)
     {
         var identity = await ReadAgentIdentityAsync(ct);
@@ -81,40 +78,25 @@ public sealed partial class DeviceFeatureService
 
     private async Task<LauncherStatus> ReadLauncherStateAsync(DeviceIdentity identity, CancellationToken ct)
     {
-        const string probe = "set -eu; uname -m; id -u; sha256sum /usr/bin/zte_topsw_devui /etc/init.d/zte_topsw_devui | cut -d ' ' -f1; " +
-            "if test -e /data/zte-launcher || test -L /data/zte-launcher; then echo present; else echo absent; fi; " +
-            "if test -d /data/zte-launcher && test ! -L /data/zte-launcher; then " +
-            "stat -c %u:%a /data/zte-launcher; cat /data/zte-launcher/owner 2>/dev/null || true; cat /data/zte-launcher/cid 2>/dev/null || true; " +
-            "for f in launcher.so launcher.sha256; do if test -f /data/zte-launcher/$f && test ! -L /data/zte-launcher/$f; then sha256sum /data/zte-launcher/$f | cut -d ' ' -f1; else echo missing; fi; done; " +
-            "if test -f /data/zte-launcher/enabled && test ! -e /data/zte-launcher/failed; then echo enabled; else echo disabled; fi; " +
-            "if test ! -e /etc/init.d/zte_launcher && test ! -L /etc/init.d/zte_launcher; then echo service-missing; elif test -f /etc/init.d/zte_launcher && test ! -L /etc/init.d/zte_launcher && cmp -s /etc/init.d/zte_launcher /data/zte-launcher/launcher-service.sh; then echo service-ok; else echo service-bad; fi; " +
-            "if (cd /data/zte-launcher && sha256sum -c launcher.sha256 >/dev/null 2>&1); then echo integrity-ok; else echo integrity-bad; fi; fi; " +
-            "if test -e /data/zte-launcher-update || test -L /data/zte-launcher-update; then echo pending; else echo clear; fi";
-        var lines = (await RunTextAsync(probe, ct: ct)).Split('\n', StringSplitOptions.TrimEntries);
-        Check(lines.Length >= 6, "Неполный ответ проверки Launcher.");
-        var compatible = lines[0] == "aarch64" && lines[1] == "0" && UiHashes.Contains(lines[2]) && InitHashes.Contains(lines[3]);
-        if (lines[4] == "absent")
+        var display = DisplayHardwareAdapter.Parse(await RunTextAsync(DisplayHardwareAdapter.Probe, ct: ct), identity.Cid);
+        if (!display.Installed)
         {
-            if (lines[5] == "pending") return new LauncherStatus("recovery-pending", false, false, false, null, null, "Есть незавершённая установка Launcher.");
-            return new LauncherStatus(compatible ? "absent" : "unsupported", false, compatible, false, null, LauncherLayout.Default, Pages: LauncherPages.Default);
+            if (display.Pending) return new LauncherStatus("recovery-pending", false, false, false, null, null, "Есть незавершённая установка Launcher.");
+            return new LauncherStatus(display.Compatible ? "absent" : "unsupported", false, display.Compatible, false, null, LauncherLayout.Default, Pages: LauncherPages.Default);
         }
-        Check(lines[4] == "present" && lines.Length >= 14, "Неполный ответ установленного Launcher.");
-        if (!compatible) return new LauncherStatus("unsupported", false, false, false, null, null, "Экранный интерфейс этой прошивки не поддерживается.");
-        if (lines[5] != "0:700" || lines[6] != "zte-native-launcher-v1" || lines[7] != identity.Cid)
+        if (!display.Compatible) return new LauncherStatus("unsupported", false, false, false, null, null, "Экранный интерфейс этой прошивки не поддерживается.");
+        if (!display.Owned)
             return new LauncherStatus("failed", false, false, false, null, null, "Владелец или привязка Launcher к модему не подтверждены.");
-        var hash = lines[8];
-        var manifest = lines[9];
-        var serviceMissing = lines[11] == "service-missing";
-        var safe = lines[12] == "integrity-ok" && (serviceMissing || lines[11] == "service-ok") && lines[13] == "clear";
-        if (!safe) return new LauncherStatus("failed", false, false, false, hash, null, "Файлы Launcher, служба или обновление требуют проверки.");
+        var hash = display.Image;
+        if (!display.Integrity || display.Pending) return new LauncherStatus("failed", false, false, false, hash, null, "Файлы Launcher, служба или обновление требуют проверки.");
         var layout = await ReadLauncherLayoutAsync(ct);
         var pages = await ReadLauncherPagesAsync(ct);
-        if (serviceMissing)
+        if (display.ServiceMissing)
             return new LauncherStatus("failed", false, layout != null && pages != null, false, hash, layout,
                 layout == null || pages == null ? "Настройки Launcher изменены или повреждены." :
                     "Служба запуска плиток отсутствует. Повторная установка восстановит её, сохранив раскладку.", pages);
-        var current = hash == LauncherHash && manifest == LauncherManifestHash && lines[10] == "enabled";
-        var running = await RunTextAsync("if test -f /tmp/zte-launcher/ready && test ! -L /tmp/zte-launcher/ready && pidof zte_topsw_devui >/dev/null 2>&1; then echo running; else echo stopped; fi", ct: ct) == "running";
+        var current = hash == LauncherHash && display.Manifest == LauncherManifestHash && display.Enabled;
+        var running = await RunTextAsync(DisplayHardwareAdapter.RuntimeProbe, ct: ct) == "running";
         return new LauncherStatus(current ? "ready" : "outdated", running, layout != null && pages != null, current && layout != null && pages != null, hash, layout,
             layout == null || pages == null ? "Настройки Launcher изменены или повреждены." : current ? null : "Можно обновить Launcher из комплекта приложения.", pages);
     }

@@ -10,7 +10,31 @@ var passed=0;
 void Check(bool condition,string name) { if(!condition)throw new Exception(name);Console.WriteLine("PASS "+name);passed++; }
 var bundled=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../Resources/FirmwareResearch/probes.json"));
 if (args.Contains("--measure-observations")) { ObservationBenchmark.Run(ResearchSpec.Load(bundled)); return; }
-var productionSpec=ResearchSpec.Load(bundled);Check(productionSpec.Probes.Length==58 && productionSpec.Observations?.Length==76 && productionSpec.Features.Length==19 && productionSpec.Revision==16 && productionSpec.Sha256==ResearchSpec.ExpectedSpecificationSha256,"production probe contract matches pinned digest");
+var productionSpec=ResearchSpec.Load(bundled);Check(productionSpec.Probes.Length==58 && productionSpec.Observations?.Length==76 && productionSpec.Features.Length==19 && productionSpec.Revision==17 && productionSpec.Sha256==ResearchSpec.ExpectedSpecificationSha256,"production probe contract matches pinned digest");
+var plan = ModemCapabilities.Plan(productionSpec);
+Check(plan.Features.Length == 16 && plan.Probes.Length == 27 && !plan.Probes.Any(p => p.Id == "service-health") &&
+      !plan.Features.Any(f => f.Id == "full-restore"), "Scope is platform-specific and excludes diagnostic-only reads");
+Check(productionSpec.Features.Where(f => f.Id is "preparation" or "generic-access" or "ssh")
+    .Select(f => JsonSerializer.Serialize(f.Requirements)).Distinct().Count() == 1, "Hidden SSH aliases have the same prerequisites");
+var sharedPath = Path.Combine(Path.GetDirectoryName(bundled)!, "../../../tools/modem-capability-cases.json");
+var shared = JsonSerializer.Deserialize<CapabilityCases>(File.ReadAllText(sharedPath), ResearchSpec.Json)!;
+Check(shared.Cases.Length>0, "Shared capability cases present");
+foreach (var sample in shared.Cases)
+{
+    var measured = plan.Probes.Select(p => {
+        var facts = new Dictionary<string, string>(shared.Facts.GetValueOrDefault(p.Id) ?? new());
+        if (sample.Probe == p.Id && sample.Fact is { } fact) facts[fact] = sample.Value!;
+        var failed = p.Id == sample.FailedProbe;
+        return new ResearchProbeResult(p.Id,p.Title,p.Category,"",failed?"timeout":"success",failed?null:0,
+            "","",0,DateTimeOffset.UnixEpoch,false,facts);
+    }).ToArray();
+    var input = new ResearchReport(1,"fixture",DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch,
+        "partial","SSH",null,"test",plan.Revision,measured,[],[],BindingStrength:sample.PartialBinding?"partial":"full");
+    var rows = ModemCapabilities.FromSurvey(input,plan).Features;
+    if (sample.PartialBinding)
+        Check(rows.All(row => row.Reasons.Length > 0 && row.State != "prerequisites_met"), "Incomplete binding is explained on each row");
+    Check(sample.Expected.All(pair=>rows.Single(r=>r.Id==pair.Key).State==pair.Value),"Shared case: "+sample.Name);
+}
 var genericAccess=productionSpec.Features.Single(f=>f.Id=="generic-access");
 Check(genericAccess.Profiles.Length==0 && genericAccess.Requirements.All(r=>r.Fact!="tool_ubus" && r.Probe!="ubus-inventory" && r.Probe!="firmware-hashes"),"generic access observation has no firmware or vendor API dependency");
 Check(genericAccess.Requirements.Any(r=>r.Probe=="identity" && r.Fact=="root" && r.Expected=="1") && genericAccess.Requirements.Any(r=>r.Fact=="architecture" && r.Expected=="aarch64"),"generic access retains root and ARM64 prerequisites");
@@ -41,6 +65,12 @@ ResearchProbeResult[] MeasuredResults(string id)
         "","",0,DateTimeOffset.UnixEpoch,false,facts.GetValueOrDefault(p.Id)??[])).ToArray();
 }
 var b27Results=MeasuredResults("b27");
+var interrupted = b27Results.Select(p => p.Id == "identity" ? p with {Truncated=true} : p).ToArray();
+Check(FirmwareResearchEngine.MatchProfile(productionSpec,interrupted) is null, "A truncated success cannot identify firmware");
+Check(FirmwareResearchEngine.Evaluate(productionSpec,interrupted,"b27","complete").Single(f => f.Id=="generic-access").State=="unknown",
+      "Truncated facts cannot satisfy a prerequisite");
+Check(FirmwareResearchEngine.Evaluate(productionSpec,b27Results,"b27","device_changed").All(row=>row.State=="unknown"),
+      "Drift invalidates negative and positive conclusions");
 var b27Features=FirmwareResearchEngine.Evaluate(productionSpec,b27Results,FirmwareResearchEngine.MatchProfile(productionSpec,b27Results),"complete");
 Check(b27Features.Where(f=>new[]{"ttl","vpn","physical-euicc"}.Contains(f.Id)).All(f=>f.State=="prerequisites_met"),"B27 measured prerequisites select TTL, VPN and separately verified physical eUICC");
 Check(b27Features.Where(f=>new[]{"imei","modem-backup","full-backup","full-restore"}.Contains(f.Id)).All(f=>f.State=="blocked"),"B27 adapters do not grant DIAG or raw backup/restore compatibility");
@@ -130,6 +160,7 @@ factory=new(new FakeShell("ADB",Baseline)) {UsbSerial="different-usb"};report=aw
 Check(factory.Opened==0 && report.Probes.Any(p=>p.Stderr.Contains("not confirmed as the single USB")),"single serial requires adb USB selector proof");
 var fingerprints=0;factory=new(new FakeShell("ADB",command=>command=="fingerprint" && ++fingerprints>2?Ok("FR_FACT cid_sha256="+new string('c',64)+"\n"):Baseline(command)));report=await Run(factory);
 Check(report.Outcome=="device_changed" && report.Probes.Single(p=>p.Id=="tools").Status=="skipped" && report.Features.All(p=>p.State!="prerequisites_met"),"identity change stops collection and removes positive conclusions");
+Check(report.Observations is { Length: >0 } && report.Observations.All(o=>o.Status=="not-assessed" && o.Value is null), "Interrupted observations never mix results from different devices");
 factory=new(new FakeShell("ADB",command=>command=="fingerprint"?new("failed",127,"","sha256sum missing"):Baseline(command)));report=await Run(factory);
 Check(report.Outcome=="partial" && report.Probes.Single(p=>p.Id=="tools").Status=="success" && report.BindingStrength=="transport-only" && report.Features.All(x=>x.State!="prerequisites_met"),"missing fingerprint tool permits observations without authorization");
 factory=new(new FakeShell("ADB",Baseline)) {SshConfigured=true,SshError=new SshTrustException("host key mismatch",new SocketException())};report=await Run(factory,"Автоматически");
@@ -230,6 +261,10 @@ sealed class FakeShell(string channel,Func<string,ResearchCommandResult> execute
  public string Channel=>channel;public List<string> Commands {get;}=[];
  public Task<ResearchCommandResult> ExecuteAsync(string command,int seconds,int maxBytes,CancellationToken ct) {ct.ThrowIfCancellationRequested();Commands.Add(command);return Task.FromResult(execute(command));}
 }
+sealed record CapabilityCases(Dictionary<string,Dictionary<string,string>> Facts, CapabilityCase[] Cases);
+sealed record CapabilityCase(string Name, Dictionary<string,string> Expected, string? Probe=null, string? Fact=null,
+    string? Value=null, string? FailedProbe=null, bool PartialBinding=false);
+
 sealed class FakeFactory(FakeShell shell):IResearchTransportFactory
 {
  public bool SshConfigured {get;set;} public Exception? SshError {get;set;} public ResearchCommandResult? SshResponse {get;set;} public Dictionary<string,IResearchShell>? CandidateShells {get;set;}public int ListCalls,Opened;public string List="usb123 device transport_id:1\n";public string UsbSerial="usb123";public FakeShell Shell=>shell;

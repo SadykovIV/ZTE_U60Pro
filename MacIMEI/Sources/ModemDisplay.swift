@@ -46,16 +46,6 @@ final class ModemDisplayManager {
     static let pagesPath = root + "/page-layout.conf"
     static let payloadNames = ["launcher.so", "launcher-run.sh", "launcher-watch.sh", "launcher-service.sh", "launcher-start.sh"]
     static let fileNames = payloadNames + ["launcher.sha256", "install-launcher.sh"]
-    static let uiHashes: Set<String> = [
-        "e3914e78a8488cb736770f0ac9fb8ce10e0e5222fa50285f08e9e8be90d7f1e9",
-        "16eb92e27f54b5cf5c6b316a6e7a62b782053a2a609d0d4904a7f08a7bc0afa4",
-        "8d2ebbde880934f52195ad9595815d728f7aa4671bb0633d5a5149b09467ae90",
-        "d6c3cd409705d5aa9c12185c84074513b159088025f005da7dbf01c51e3c3715", "dbe6eadc92d43a0cd7206264f9d75ab242df90e88c02ee2ba3ac65598b58523e", "0db2294b3e428fb53f4b6b725063ad8ffd9c396e5a27c54452f0ea479fa78f3b", "d7aab64cafb5d0ec5c9479c3247a2e504c6ab76dd192cf8de997fc12f5d213fe", "83c2623f4a7a87816466ba9e1eeae1da24384b7ff6e8c972e9df836495103c55"
-    ]
-    static let initHashes: Set<String> = [
-        "a30da6481637f1fd94e037373d406e574be7e722937a4965325086740be67e35",
-        "0a462f4021b1306ac5fbf074a674bae9fef952f240436a47468c0126c5d41b50"
-    ]
     let engine: ModemEngine
     private let checkEsimHelper: (() throws -> Void)?
 
@@ -97,49 +87,6 @@ final class ModemDisplayManager {
     private static func isHash(_ value: String) -> Bool {
         value.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
-
-    static let probeCommand = #"""
-    set -eu
-    hash_file() { if test -f "$1" && test ! -L "$1"; then sha256sum "$1" | awk '{print $1}'; else printf '%s\n' missing; fi; }
-    uid=$(id -u); arch=$(uname -m)
-    ui=$(hash_file /usr/bin/zte_topsw_devui)
-    init=$(hash_file /etc/init.d/zte_topsw_devui)
-    root=/data/zte-launcher
-    root_state=0; integrity=0; enabled=0; failure=0; service=0; startup=0; running=0; transaction=0; installed=missing; manifest=missing
-    if test -e /data/zte-launcher-update || test -L /data/zte-launcher-update; then
-        transaction=2
-        if test -d /data/zte-launcher-update && test ! -L /data/zte-launcher-update && test "$(stat -c %u:%a /data/zte-launcher-update)" = 0:700 &&
-           test "$(cat /data/zte-launcher-update/owner 2>/dev/null)" = zte-launcher-update-v1 &&
-           test "$(cat /data/zte-launcher-update/cid 2>/dev/null)" = "$(cat /sys/block/mmcblk0/device/cid)"; then transaction=1; fi
-    fi
-    if test -e "$root" || test -L "$root"; then
-        root_state=2
-        if test -d "$root" && test ! -L "$root" && test "$(stat -c %u:%a "$root")" = 0:700 &&
-           test "$(cat "$root/owner" 2>/dev/null)" = zte-native-launcher-v1 &&
-           test "$(cat "$root/cid" 2>/dev/null)" = "$(cat /sys/block/mmcblk0/device/cid)"; then
-            root_state=1; integrity=1
-            for file in launcher.so launcher-run.sh launcher-watch.sh launcher-service.sh launcher-start.sh launcher.sha256; do
-                if ! test -f "$root/$file" || test -L "$root/$file" || test "$(stat -c %u "$root/$file")" != 0; then integrity=0; break; fi
-                mode=$(stat -c %a "$root/$file"); test "$((0$mode & 022))" = 0 || integrity=0
-            done
-            if test "$integrity" = 1; then (cd "$root" && sha256sum -c launcher.sha256 >/dev/null 2>&1) || integrity=0; fi
-            installed=$(hash_file "$root/launcher.so"); manifest=$(hash_file "$root/launcher.sha256")
-            test ! -f "$root/enabled" || test -L "$root/enabled" || enabled=1
-            if test -e "$root/failed" || test -L "$root/failed"; then failure=1; fi
-            if test ! -e /etc/init.d/zte_launcher && test ! -L /etc/init.d/zte_launcher; then service=2
-            elif test -f /etc/init.d/zte_launcher && test ! -L /etc/init.d/zte_launcher && cmp -s /etc/init.d/zte_launcher "$root/launcher-service.sh"; then service=1; fi
-            if test -f /etc/rc.local && test ! -L /etc/rc.local && grep -qFx 'sh /data/zte-launcher/launcher-start.sh' /etc/rc.local; then startup=1; fi
-            pid=$(pidof zte_topsw_devui 2>/dev/null || true)
-            case "$pid" in ''|*[!0-9]*) ;; *)
-                if test "$integrity" = 1 && test "$enabled" = 1 && test "$failure" = 0 &&
-                   test -d /tmp/zte-launcher && test ! -L /tmp/zte-launcher && test "$(stat -c %u:%a /tmp/zte-launcher)" = 0:700 &&
-                   test -f /tmp/zte-launcher/ready && test ! -L /tmp/zte-launcher/ready && test "$(cat /tmp/zte-launcher/ready)" = "$pid" &&
-                   awk -v path="$root/launcher.so" -v inode="$(stat -c %i "$root/launcher.so")" '$5==inode && $6==path && NF==6 {found=1} END {exit !found}' "/proc/$pid/maps"; then running=1; fi;;
-            esac
-        fi
-    elif test -e /etc/init.d/zte_launcher || test -L /etc/init.d/zte_launcher; then root_state=2; fi
-    printf 'MODEM_DISPLAY uid=%s arch=%s ui=%s init=%s root=%s integrity=%s enabled=%s failure=%s service=%s startup=%s running=%s transaction=%s installed=%s manifest=%s\n' "$uid" "$arch" "$ui" "$init" "$root_state" "$integrity" "$enabled" "$failure" "$service" "$startup" "$running" "$transaction" "$installed" "$manifest"
-    """#
 
     static let layoutReadCommand = #"""
     # MODEM_DISPLAY_LAYOUT_READ
@@ -215,36 +162,18 @@ final class ModemDisplayManager {
         }
     }
 
-    private static func parse(_ text: String) throws -> [String: String] {
-        let lines = text.split(whereSeparator: \.isNewline)
-        try require(text.utf8.count <= 2048 && lines.count == 1, "Получен неполный статус дисплея")
-        let fields = lines[0].split(whereSeparator: \.isWhitespace)
-        try require(fields.first == "MODEM_DISPLAY", "Неизвестный формат статуса дисплея")
-        var values = [String: String]()
-        for field in fields.dropFirst() {
-            let pair = field.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            try require(pair.count == 2 && values[pair[0]] == nil, "Повтор или повреждение поля дисплея")
-            values[pair[0]] = pair[1]
-        }
-        try require(Set(values.keys) == Set(["uid", "arch", "ui", "init", "root", "integrity", "enabled", "failure", "service", "startup", "running", "transaction", "installed", "manifest"]), "Неполный статус дисплея")
-        for key in ["root", "transaction", "service"] { try require(["0", "1", "2"].contains(values[key]!), "Некорректное состояние дисплея") }
-        for key in ["integrity", "enabled", "failure", "startup", "running"] { try require(["0", "1"].contains(values[key]!), "Некорректное состояние дисплея") }
-        for key in ["ui", "init", "installed", "manifest"] { try require(values[key] == "missing" || isHash(values[key]!), "Некорректная контрольная сумма дисплея") }
-        return values
-    }
-
     private func inspect(assets: Assets) throws -> ModemDisplayInspection {
         let proof = try engine.measuredIdentity()
         let identity = proof.identity, boot = proof.bootID
-        let fields = try Self.parse(engine.text(Self.probeCommand))
+        let fields = try DisplayHardwareAdapter.read(engine)
         var result = ModemDisplayInspection(state: .absent, detail: "На экране будут доступны информация о модеме, VPN и eSIM.", identity: identity, bootID: boot,
                                            installedHash: fields["installed"] == "missing" ? nil : fields["installed"], expectedHash: assets.hashes["launcher.so"]!)
         result.routerHash = proof.routerHash
         if fields["root"] == "1" { try readLayout(into: &result); try readPages(into: &result) }
         let after = try engine.measuredIdentity()
         try require(after == proof, "Во время проверки дисплея модем изменился или перезагрузился")
-        guard fields["uid"] == "0" && fields["arch"] == "aarch64" &&
-              Self.uiHashes.contains(fields["ui"]!) && Self.initHashes.contains(fields["init"]!) else {
+        guard DisplayHardwareAdapter.supports(uid: fields["uid"], architecture: fields["arch"],
+                                              ui: fields["ui"], service: fields["init"]) else {
             result.state = .unsupported
             result.detail = "Плитки доступны только для экранного интерфейса с проверенным ABI-профилем (B31, FLY B27/B28 или XCBZHK B04, штатного или русифицированного). Общая проверка прошивки не заменяет проверку экранного интерфейса."
             return result

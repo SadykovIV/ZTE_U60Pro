@@ -94,7 +94,7 @@ export default function Shell({
             <ISignal size={17} />
           </div>
           <div className="min-w-0">
-            <p className="truncate text-[13px] font-bold text-ink">U60 Pro</p>
+            <p className="truncate text-[13px] font-bold text-ink">{t("Modem dashboard")}</p>
             <p className="tnum truncate text-[11px] text-ink3">{window.location.hostname}</p>
           </div>
         </div>

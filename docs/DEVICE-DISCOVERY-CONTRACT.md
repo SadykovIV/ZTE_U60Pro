@@ -1,9 +1,76 @@
 # Read-only device discovery
 
-Specification revision 7 contains 46 bounded probes. The original 38 IDs remain;
-8 new groups add portable technical observations. Both applications use identical
-`Resources/FirmwareResearch/probes.json` bytes. The specification SHA is pinned
-by each application separately.
+Specification revision 17 contains 58 bounded probes, 76 named observations,
+19 feature definitions and six firmware profiles. Both applications use identical
+`Resources/FirmwareResearch/probes.json` bytes. Each application pins its digest.
+
+## On-demand capability check
+
+The desktop clients derive their read plan from the same manifest as the full
+diagnostic report. They include identity, fingerprint and firmware evidence,
+the dependencies of visible features and the profile identity requirements.
+The three historical IDs for SSH preparation share identical requirements.
+Only `generic-access` is shown. Tests compare all three sets of requirements.
+
+| Desktop client | Feature rows | Probe definitions in the plan |
+| --- | ---: | ---: |
+| macOS | 17 | 28 |
+| Windows | 16 | 27 |
+
+Both clients use the same full-backup helper. Its mandatory on-device
+`flock` dependency is common to both platforms starting with revision 17.
+Windows diagnostic and opkg installers can use their own atomic lock.
+Full system restore is specific to macOS. Selection and continuity checks
+run separately, so these counts do not measure transport round trips.
+Connecting and opening the page leave the survey idle. An explicit check uses
+the selected SSH connection, honours cancellation and saves no report to disk.
+The result holds only the time, optional profile, completeness, feature states,
+localized reasons and limitations. Installers never consume it.
+
+A confirmed mismatch gives `blocked`. Missing or untrusted evidence gives
+`unknown` when no blocker is known. A partial device binding prevents a
+positive conclusion. A change of device or boot invalidates the survey.
+Only verified, applicable requirements can yield `prerequisites_met`.
+The Swift and C# tests share [the same cases](../tools/modem-capability-cases.json).
+
+## Hardware bindings
+
+[The hardware catalog](../ModemAgent/hardware/catalog.json) fixes the display
+ABI, component digests, storage layouts, desktop destinations and web feature
+order. Run `python3 tools/generate_hardware_catalog.py` after reviewing a change
+and `python3 tools/generate_hardware_catalog.py --check` before shipping.
+The generator compares the two pinned probe files and the independent partition
+reader. It emits Swift and C# plans, shared state precedence, and Rust and
+TypeScript bindings. The standalone agent archive uses `--agent-only`.
+
+## Agent capabilities
+
+The dashboard requests `GET /api/capabilities` only on an explicit check.
+It requires the normal bearer session. A successful response contains
+`ok: true` and a `data` object with `schema: 1`, `scope: "agent"`,
+`agent_version` and `features`. Each feature contains only `id`, `state`
+and a machine-readable `reason`. States use the same vocabulary as the
+desktop survey. The checks have narrower scope.
+
+| IDs | Evidence |
+| --- | --- |
+| memory, battery | Readable memory capacity and valid battery percentage |
+| firmware | A successful version reading less than 300 seconds old |
+| signal, wan, thermal | Valid LTE/NR RSRP, IPv4 status or CPU temperature less than 45 seconds old |
+| vpn, ttl | A local component verified by the existing integrity checks |
+| launcher | Required architecture, privileges and both supported display components |
+| esim | Build support only. Inspect the card separately |
+
+Invalidated, failed, busy or stale sources yield no positive evidence.
+Surveying starts no processes and never opens a SIM channel or runs a controller.
+Only one survey runs at a time. A concurrent check returns 503 with
+`CAPABILITIES_BUSY`. The client rejects incomplete, contradictory and unknown
+responses. A 404 prompts an agent update. Cancellation stops waiting in the
+browser. An in-flight local read can still finish.
+
+The radio mode catalog at `/api/modem/capabilities`, SMS status and
+`/api/esim/capabilities` retain their existing operation-specific contracts.
+The survey changes none of their permissions.
 
 ## Separate observations from permission to act
 
@@ -14,9 +81,9 @@ It is not a condition for running the survey.
 
 The `generic-access`, `preparation`, and `ssh` prerequisite cards have no profile
 list or vendor Web API requirement. They observe root/Linux ARM64, procd startup,
-tools, filesystem and transaction prerequisites. The existing `agent` card still
-describes the profile-scoped agent/dashboard updater. This does **not** bypass installer checks,
-grant write permission, or certify an installer on an unknown system. IMEI,
+tools, filesystem and transaction prerequisites. The `agent` card describes
+the separate component requirements for the agent and dashboard updater.
+Each installer performs its own compatibility checks on the live device. IMEI,
 radio/SIM changes, screen/launcher patches, VPN integration and restore adapters
 retain their operation-specific requirements. Discovery never activates ADB,
 enrolls an SSH key, uploads a helper, remounts a filesystem, or starts a service.
@@ -39,7 +106,7 @@ The additive top-level `observations` array contains:
 {"id":"identity-root","title":{"ru":"Права root текущего канала","en":"Current channel root privileges"},"probe":"identity","fact":"root"}
 ```
 
-There are 45 entries. The complete mapping lives in the specification, so clients
+The 76 named entries live in the specification. Additional observed facts can appear, so clients
 must not hardcode its count. Each report observation should retain `probe`, `fact`,
 source outcome/exit status, and one of:
 
@@ -84,7 +151,7 @@ Platform collectors manage continuity independently of the spec:
 These are collector requirements, not additional shell mutation commands.
 Existing write operations keep their own stronger identity requirements.
 
-## Added coverage
+## Selected probe groups introduced in revision 7
 
 | Probe | Bounded source and result |
 | --- | --- |
@@ -97,7 +164,7 @@ Existing write operations keep their own stronger identity requirements.
 | `api-surface` | `ubus list` and schemas of ten fixed objects; only method names are emitted, not method argument values. No discovered method is called. |
 | `runtime-security` | Selected process/seccomp and standard kernel-security numeric fields. No process argv, environment, or memory. |
 
-The existing probes also change:
+Revision 7 also updated the following probes.
 
 - `identity` uses the effective UID in `/proc/self/status` if `id` is unavailable;
   kernel architecture/version do not imply a supported application ABI.
@@ -142,10 +209,12 @@ network registration, or a successful future installation.
 
 ## Offline verification
 
-Run from the repository root:
+The following commands run from the repository root. Native Swift tests require a Mac and the Windows research tests require the .NET SDK.
 
 ```sh
 python3 MacIMEI/Tests/test_device_discovery_probes.py
+python3 MacIMEI/tools/check_diagnostics.py FirmwareResearchTests
+dotnet run --project Windows_x64/research-tests
 ```
 
 The fixtures execute the exact spec commands with rewritten fixed filesystem

@@ -7,6 +7,7 @@ using Avalonia.Styling;
 using Avalonia.Themes.Simple;
 using Avalonia.Threading;
 using ZteImeiStudio.Windows;
+using ZteImeiStudio.Windows.Research;
 
 var previewRoot = args.Length == 1 ? Path.GetFullPath(args[0]) : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../dist/ui-preview"));
 Directory.CreateDirectory(previewRoot);
@@ -35,7 +36,7 @@ void RunWindowChecks(MainWindow window, FakeModem modem)
         ("VPN", ["Управление VPN"]),
         ("Приложения", ["Установлено", "Каталог", "Terminal"]),
         ("Администрирование", ["Доступы", "Бэкапы", "Журнал действий"]),
-        ("О модеме", ["Об устройстве", "Память"]),
+        ("О модеме", ["Об устройстве", "Память", "Возможности"]),
         ("eSIM", ["Профили"]),
     };
     for (var index = 0; index < pages.Length; index++)
@@ -81,6 +82,13 @@ void RunWindowChecks(MainWindow window, FakeModem modem)
     Assert(window.GetLogicalDescendants().OfType<Button>().Any(b => b.Name == "key_path_browse"), "SSH key picker exists");
     Assert(window.GetLogicalDescendants().OfType<Button>().Any(b => b.Name == "known_hosts_path_browse"), "known_hosts picker exists");
     Capture(window, "ru-preparation.png");
+    Click(window, b => b.Name == "Navigation7");
+    Click(window, b => b.Name == "Section7-2");
+    Click(window, b => b.Name == "CheckCapabilities");
+    Pump();
+    Assert(window.GetLogicalDescendants().OfType<Expander>().Count(e=>e.Name?.StartsWith("Capability_")==true)==16, "capability results in Russian");
+    Capture(window, "ru-capabilities.png");
+    Click(window, b => b.Name == "Navigation0");
     Click(window, b => b.Content?.ToString() == "ⓘ  О программе");
     Pump();
     var about = window.OwnedWindows.Single();
@@ -94,6 +102,11 @@ void RunWindowChecks(MainWindow window, FakeModem modem)
     Assert(window.GetLogicalDescendants().OfType<Button>().Any(b => b.Content?.ToString() == "Agent installation"), "English renamed agent submenu");
     Assert(Localization.Translate("ПОКАЗАТЕЛИ  ·  6 из 12") == "METRICS  ·  6 of 12", "dynamic metric count translation");
     Capture(window, "en-preparation.png");
+    Click(window, b => b.Name == "Navigation7");
+    Click(window, b => b.Name == "Section7-2");
+    Pump();
+    Assert(Label(window,"Modem capabilities"), "capability results in English");
+    Capture(window, "en-capabilities.png");
     Click(window, b => b.Name == "Navigation5");
     Click(window, b => b.Content?.ToString() == "Catalog");
     Pump();
@@ -174,6 +187,14 @@ public sealed class SmokeApp : Application
 internal sealed class FakeModem : IModemService
 {
     public bool Connected { get; set; } = true;
+    public Task<ModemCapabilities> CheckCapabilitiesAsync(IProgress<ResearchProgress>? progress, CancellationToken ct = default)
+    {
+        var spec = ResearchSpec.Load(Path.Combine(AppContext.BaseDirectory, "Resources", "FirmwareResearch", "probes.json"));
+        var features = spec.Features.Where(f => f.Id is not ("preparation" or "ssh") &&
+            (f.Platforms is null || f.Platforms.Contains("windows"))).Select((f,i) =>
+            new ResearchFeatureResult(f.Id, f.Title, new[] {"prerequisites_met","unknown","blocked"}[i%3], [], f.Limitations)).ToArray();
+        return Task.FromResult(new ModemCapabilities(DateTimeOffset.UtcNow, null, true, false, features));
+    }
     public int TerminalOpens { get; private set; }
     public int TerminalDisposals { get; private set; }
     public bool DelayNextTerminal { get; set; }

@@ -25,7 +25,9 @@ import UniformTypeIdentifiers
             StudioNote(symbol: "simcard", text: "Приложение проверяет SIM-карты и показывает доступные eUICC. Профили обычной SIM и штатной закрытой eSIM недоступны.")
             StudioNote(symbol: "simcard.2", text: "Для включения профиля выберите соответствующую карту в разделе SIM модема и обновите список. Приложение не переключает SIM-карты автоматически.")
             StudioNote(symbol: "simcard", text: model.esimCardStatus)
-            if model.activeChannel != .ssh && !model.esimPreview {
+            if model.nonRootSession {
+                StudioNote(symbol: "lock", text: L10n.text("Для проверки SIM нужен SSH с правами root. Проверку выполняет временный агент на модеме.", "SIM checks require root SSH access to run a temporary agent on the modem."))
+            } else if model.activeChannel != .ssh && !model.esimPreview {
                 StudioNote(symbol: "network", text: "Для eSIM требуется SSH. В «Подготовке модема» выберите SSH и проверьте подключение. Web и ADB для этого раздела не используются.")
             }
             StudioCard {
@@ -38,15 +40,34 @@ import UniformTypeIdentifiers
                     Button { model.performEsim(.discover) } label: { Label(L10n.text("Проверить карту и профили"), systemImage: "arrow.clockwise") }
                         .buttonStyle(StudioButtonStyle()).disabled(!model.canReadEsim || qrBusy)
                 }
+                if !model.esimOperationActive {
+                    ForEach(model.esimTargets, id: \.target) { item in
+                        let selected = item.target == model.esimSelectedTarget ? model.esimNetworkSelected : item.networkSelected
+                        HStack {
+                            Text(L10n.text(item.target.title)).fontWeight(.medium)
+                            Text(L10n.text(item.cardDescription))
+                            Spacer()
+                            if selected == true {
+                                Label(L10n.text("Выбрана для мобильной связи"), systemImage: "antenna.radiowaves.left.and.right")
+                            }
+                        }.font(.system(size: 12))
+                    }
+                }
                 if model.confirmedEsimTargets.count > 1 || (!model.esimDiscoveryComplete && !model.confirmedEsimTargets.isEmpty) {
                     Picker(L10n.text("Карта для управления"), selection: Binding(get: { model.esimSelectedTarget }, set: { model.selectEsimTarget($0) })) {
                         Text(L10n.text("Выберите карту")).tag(nil as EsimTarget?)
                         ForEach(model.confirmedEsimTargets, id: \.target) { item in Text(L10n.text(item.target.title)).tag(Optional(item.target)) }
                     }.disabled(blocked)
-                } else if let target = model.esimSelectedTarget {
+                } else if model.esimTargets.isEmpty, let target = model.esimSelectedTarget {
                     Text(L10n.text(target.title)).font(.system(size: 13, weight: .semibold))
                 }
-                if let snapshot = model.esimSnapshot {
+                if let snapshot = model.esimSnapshot, !model.esimOperationActive {
+                    if !model.esimAllowedOperations.contains("enable") && !model.esimPreview {
+                        Text(L10n.text(model.esimNetworkSelected == false
+                            ? "Эта карта не выбрана для мобильной связи. Переключение её профилей недоступно."
+                            : "В текущем режиме переключение профилей недоступно."))
+                            .font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
+                    }
                     HStack {
                         Text("EID · " + EsimPrivacy.mask(snapshot.eid)).font(.system(size: 12, design: .monospaced))
                         Spacer()
@@ -70,8 +91,6 @@ import UniformTypeIdentifiers
                             pendingTargetKey = model.esimTargetKey; pending = .delete(iccid); confirmationText = L10n.text("Удалить без возможности отмены") + " «" + profile.title + "» (" + profile.maskedICCID + ")? " + L10n.text("Для повторной установки может понадобиться новый код оператора."); confirmationPresented = true
                         }.buttonStyle(StudioButtonStyle()).disabled(!model.canPerformEsim("delete") || blocked || selected?.state != "disabled")
                     }
-                } else {
-                    Text(L10n.text(model.hasOrdinarySIM ? "Вставлена обычная SIM-карта оператора. Установка профилей eSIM недоступна." : "Нажмите «Проверить карту и профили», чтобы определить доступность eSIM и прочитать профили.")).foregroundStyle(StudioStyle.secondary).padding(.vertical, 14)
                 }
             }
             EsimLauncherCard(model: model)
@@ -111,7 +130,7 @@ import UniformTypeIdentifiers
             }
             }
             if model.busy || qrBusy { HStack { ProgressView().controlSize(.small); Text(L10n.text(qrBusy ? "Читаю QR-код…" : model.esimMessage)) }.font(.system(size: 12)) }
-            else if !model.esimMessage.isEmpty { StudioNote(symbol: "checkmark.circle", text: model.esimMessage) }
+            else if !model.esimMessage.isEmpty && model.esimMessage != model.esimCardStatus { StudioNote(symbol: "checkmark.circle", text: model.esimMessage) }
             if !model.esimError.isEmpty { StudioNote(symbol: "exclamationmark.triangle", text: EsimLog.localizedCardMessage(model.esimError, language: L10n.language)) }
             if !inputError.isEmpty { StudioNote(symbol: "exclamationmark.triangle", text: inputError) }
         }

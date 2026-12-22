@@ -48,8 +48,27 @@ def main():
                     assert status==expected,(path,status,body)
                     read_statuses[path]=status
                     if path=='/api/health':assert 'mode' not in body['data'],body
-                status,body=call('GET','/api/capabilities',token=token)
-                assert status==404,(status,body)
+                path='/api/capabilities'
+                status,_=call('GET',path)
+                assert status==401,status
+                def vendor_calls():
+                    if not marker.exists(): return []
+                    return [line for line in marker.read_text().splitlines() if json.loads(line)!=['ubus','listen']]
+                before=vendor_calls()
+                status,body=call('GET',path,token=token)
+                assert status==200 and body['ok'] is True,(status,body)
+                snapshot=body['data']
+                assert set(snapshot)=={'schema','scope','agent_version','features'},snapshot
+                assert snapshot['schema']==1 and snapshot['scope']=='agent',snapshot
+                rows=snapshot['features']
+                assert all(set(row)=={'id','state','reason'} for row in rows),rows
+                assert [r['id'] for r in rows]==['memory','battery','firmware','signal','wan','thermal','vpn','ttl','launcher','esim']
+                assert all(r['state']=='unknown' for r in rows if r['id'] in ('signal','wan','thermal','firmware','esim'))
+                assert all(r['reason']=='missing' for r in rows if r['id'] in ('ttl','vpn'))
+                assert vendor_calls()==before,'Passive survey started a process'
+                read_statuses[path]=status
+                status,_=call('POST',path,{},token)
+                assert status==404,status
                 remaining=['dashboard','device','device/battery-info','device/battery/detail','device/charger',
                     'device/charge-control','network/clients','wifi/status','sim/info','sim/imei',
                     'router/dns','router/lan','router/apn/mode','router/apn/profiles','usb/status']

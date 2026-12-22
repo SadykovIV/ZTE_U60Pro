@@ -75,8 +75,7 @@ public sealed partial class WindowsModemService
         // Onboarding saved these metadata atomically before clearing its journals.
         // The next connection remains an explicit action through fresh SSH proofs.
         _host = host; _port = setup.Port; _keyPath = setup.KeyPath; _knownHostsPath = setup.KnownHostsPath;
-        _ssh = null; _sshRead = null; _features = null; _imei = null;
-        _snapshot = new DeviceSnapshot(false, "SSH не подключён; проверьте доступ или выполните предварительную подготовку.", IpAddress: host);
+        DisconnectSsh("SSH не подключён; проверьте доступ или выполните предварительную подготовку.");
     }
 
     private async Task<string> VerifyBackupKeyAsync(IReadOnlyDictionary<string,string>? parameters,CancellationToken ct)
@@ -122,6 +121,13 @@ public sealed partial class WindowsModemService
             }
             case ModemOperation.InstallAgent:
             {
+                _snapshot = _snapshot with { Agent = null, Vpn = null, VpnPage = null };
+                if (await _features!.RefreshDashboardIfCurrentAsync(ct))
+                {
+                    var current = await _features.GetAgentStatusAsync(ct);
+                    _snapshot = _snapshot with { Agent = await DescribeAgentWithWebAsync(current, ct) };
+                    return "Веб-панель обновлена. Агент уже актуален и продолжает работать. " + _snapshot.Agent!;
+                }
                 var installer = new OnboardingEngine(_host,_storage,_resources,_adb,_skipFirmwareCheck,
                     progress: message => Log("info","Подготовка: " + message)) {
                     ExistingKeyPath = KeyPath, ExistingKnownHostsPath = KnownHostsPath, ExistingPort = _port,
@@ -277,8 +283,7 @@ public sealed partial class WindowsModemService
                         timeout:TimeSpan.FromSeconds(5),ct:CancellationToken.None); }
                     catch { /* The modem may already be rebooting. */ }
                 }
-                _ssh = null; _features = null; _imei = null;
-                _snapshot = new DeviceSnapshot(false,"Перезагрузка модема; подключитесь снова",IpAddress:_host);
+                DisconnectSsh("Перезагрузка модема; подключитесь снова");
                 return "Команда перезагрузки отправлена один раз. Дождитесь появления модема.";
             }
             default:
@@ -312,15 +317,15 @@ public sealed partial class WindowsModemService
             _ => DeviceFeatureService.ScreenFailureDescription(status.Reason),
         };
 
-    private async Task<string> ExportLocalDiagnosticsAsync(CancellationToken ct)
+    private async Task<string> ExportLocalDiagnosticsAsync(bool localOnly, CancellationToken ct)
     {
         var directory = Path.Combine(_storage,"Diagnostics");
         var path = Path.Combine(directory,"report-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".zip");
-        var modemLogs = _snapshot.IsConnected && _snapshot.ConnectionMode == "SSH" && (_sshRead ?? _ssh) is { } shell && _connectionProof is { } proof
+        var modemLogs = !localOnly && _snapshot.IsConnected && _snapshot.ConnectionMode == "SSH" && (_sshRead ?? _ssh) is { } shell && _connectionProof is { } proof
             ? await ModemLogCollector.CollectAsync(shell, proof, ct)
             : ModemLogCollection.Skipped("Нет активного SSH-подключения; сохранены локальные журналы.");
         var logs = await GetLogsAsync(ct);
-        var system = new DiagnosticSystemSnapshot(_snapshot.ConnectionMode, _snapshot.Model, _snapshot.Firmware,
+        var system = new DiagnosticSystemSnapshot(localOnly ? null : _snapshot.ConnectionMode, localOnly ? null : _snapshot.Model, localOnly ? null : _snapshot.Firmware,
             typeof(WindowsModemService).Assembly.GetName().Version?.ToString() ?? "unknown");
         var result = DiagnosticsExporter.Export(_storage, path, system,
             logs.Select(x => new DiagnosticActivity(x.Timestamp, x.Level, x.Message)),

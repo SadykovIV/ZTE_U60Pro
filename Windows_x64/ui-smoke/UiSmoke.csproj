@@ -11,6 +11,7 @@
   <ItemGroup>
     <Content Include="../Resources/Branding/*"><Link>Resources/Branding/%(Filename)%(Extension)</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
     <Content Include="../Resources/Catalog/verified-apps.json;../Resources/Catalog/verified-apps.sig"><Link>Resources/Catalog/%(Filename)%(Extension)</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
+    <Content Include="../Resources/FirmwareResearch/probes.json"><Link>Resources/FirmwareResearch/probes.json</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>
     <Reference Include="ZTE U60Pro Manager">
       <HintPath>../src/bin/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/ZTE U60Pro Manager.dll</HintPath>
     </Reference>

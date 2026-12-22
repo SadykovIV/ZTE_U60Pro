@@ -11,6 +11,45 @@ public sealed partial class WindowsModemService
     internal FirmwareSupportCollector.StreamFile? FirmwareSupportStream { get; init; }
     internal Func<bool,CancellationToken,Task<Dictionary<string,byte[]>>>? FirmwareSupportRadioProbe { get; init; }
 
+    public async Task<ModemCapabilities> CheckCapabilitiesAsync(IProgress<ResearchProgress>? progress, CancellationToken ct = default)
+    {
+        if (!await _operation.WaitAsync(0, ct)) throw new InvalidOperationException("Другая операция уже выполняется.");
+        try
+        {
+            var shell = _sshRead ?? _ssh;
+            var selected = _connectionProof;
+            var session = _snapshot.SessionId;
+            if (shell is null || selected is null || !_snapshot.IsConnected || _snapshot.ConnectionMode != "SSH")
+                throw new InvalidOperationException("Сначала подключитесь по SSH.");
+            void VerifySelection()
+            {
+                if (!ReferenceEquals(shell, _sshRead ?? _ssh) || !ReferenceEquals(selected, _connectionProof) ||
+                    _snapshot.SessionId != session || !_snapshot.IsConnected)
+                    throw new InvalidDataException("Настройки подключения изменились; начните сбор заново.");
+            }
+            var plan = ModemCapabilities.Plan(ResearchSpec.Load(Path.Combine(_resources, "FirmwareResearch", "probes.json")));
+            var source = _researchFactory?.Invoke().OpenSsh() ?? new ResearchSshShell(_ssh!);
+            if (source.Channel != "SSH") throw new InvalidDataException("SSH required.");
+            var captured = new SelectedResearchShell(source, VerifySelection, plan.Probes.Single(p => p.Id == "fingerprint").Command);
+            var engine = new FirmwareResearchEngine(plan, new SelectedResearchFactory(captured), new ResearchRedactor());
+            var before = await VerifySessionAsync(shell, selected, ct);
+            var report = await engine.CollectAsync("SSH",
+                before.Cid is null ? null : FirmwareResearchEngine.HashSavedCid(before.Cid), progress, ct,
+                boundBootHash: before.BootId is null ? null : FirmwareResearchEngine.HashSavedCid(before.BootId));
+            ct.ThrowIfCancellationRequested();
+            VerifySelection();
+            if (report.Outcome is "device_changed" or "trust_rejected" or "connection_lost")
+            {
+                DisconnectSsh("Потеряно подключение к выбранному модему.");
+                throw new InvalidDataException(_snapshot.Status);
+            }
+            await VerifySessionAsync(shell, before, ct);
+            captured.EnsureContinuity();
+            return ModemCapabilities.FromSurvey(report, plan);
+        }
+        finally { _operation.Release(); }
+    }
+
     private async Task<FirmwareSupportResult> CollectFirmwareAdaptationAsync(IReadOnlyDictionary<string,string>? parameters,CancellationToken ct)
     {
         // Capture the established selection. No Web/ADB fallback, mutation engine or firmware profile is involved.
@@ -57,8 +96,8 @@ public sealed partial class WindowsModemService
             {
                 VerifySelection();
                 var fingerprint = spec.Probes.Single(p => p.Id == "fingerprint");
-                var captured = new AdaptationResearchShell(researchShell, VerifySelection, fingerprint.Command);
-                var engine = new FirmwareResearchEngine(spec,new AdaptationResearchFactory(captured),new ResearchRedactor(new[]{host,key,knownHosts,proof.Cid??"",proof.BootId??""}));
+                var captured = new SelectedResearchShell(researchShell, VerifySelection, fingerprint.Command);
+                var engine = new FirmwareResearchEngine(spec,new SelectedResearchFactory(captured),new ResearchRedactor(new[]{host,key,knownHosts,proof.Cid??"",proof.BootId??""}));
                 var report = await engine.CollectAsync("SSH",proof.Cid is null?null:FirmwareResearchEngine.HashSavedCid(proof.Cid),null,token,
                     boundBootHash:proof.BootId is null?null:FirmwareResearchEngine.HashSavedCid(proof.BootId),enforceTimeLimit:false);
                 token.ThrowIfCancellationRequested();VerifySelection();
@@ -73,7 +112,7 @@ public sealed partial class WindowsModemService
 
     // Uses the already captured, pinned SSH actor. The adapter cannot select ADB
     // or reopen the public operation gate while the support capture owns it.
-    private sealed class AdaptationResearchFactory(IResearchShell shell):IResearchTransportFactory
+    private sealed class SelectedResearchFactory(IResearchShell shell):IResearchTransportFactory
     {
         public bool SshConfigured=>true;
         public IResearchShell OpenSsh()=>shell;
@@ -81,7 +120,7 @@ public sealed partial class WindowsModemService
         public Task<ResearchCommandResult> ListAdbAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
         public Task<ResearchCommandResult> SingleUsbSerialAsync(CancellationToken ct)=>throw new InvalidOperationException(FirmwareSupportCollector.Failed);
     }
-    private sealed class AdaptationResearchShell(IResearchShell shell, Action verifySelection, string fingerprintCommand) : IResearchShell
+    private sealed class SelectedResearchShell(IResearchShell shell, Action verifySelection, string fingerprintCommand) : IResearchShell
     {
         public string Channel=>"SSH";
         private Exception? _failure;

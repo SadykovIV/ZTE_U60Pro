@@ -10,7 +10,7 @@ struct ResearchObservation: Codable, Sendable { let id: String; let title: Resea
 struct ResearchObservationResult: Codable, Sendable, Identifiable { let id: String; let title: ResearchText; let probe: String; let fact: String; let state: String; let value: String?; var sourceStatus: String? = nil; var sourceExitCode: Int32? = nil; var reason: String? = nil }
 struct ResearchSpecification: Codable, Sendable {
     // Updated only when the reviewed, bundled command allowlist changes.
-    static let expectedSHA256 = "0b6f68b34d3369b4828b531217a557d321f3077a7c29ed70c8fb25d6d87dbed5"
+    static let expectedSHA256 = "ffaa1d3f20621219804b64afb534dae021fbe173fc3ccc91448eeffaa693dab7"
     let schemaVersion: Int; let revision: Int; let profiles: [ResearchProfile]; let probes: [ResearchProbe]; let features: [ResearchFeature]
     var observations: [ResearchObservation]? = nil
     static func load(_ resources: URL) throws -> Self {
@@ -40,6 +40,9 @@ struct ResearchSpecification: Codable, Sendable {
             try require(profile.firmwareSHA256 != nil || !(profile.identityRequirements ?? []).isEmpty, "Research profile has no identity evidence")
             for item in profile.identityRequirements ?? [] { try require(ids.contains(item.probe) && item.fact.range(of: #"^[a-z0-9_]{1,80}$"#, options: .regularExpression) != nil && !item.equals.isEmpty && item.profiles == nil && item.platforms == nil, "Invalid profile identity prerequisite") }
         }
+        try require(Set(features.map(\.id)).count == features.count &&
+                    features.allSatisfy { Set($0.profiles).isSubset(of: profiles.map(\.id)) },
+                    "Invalid or duplicate research feature")
         for feature in features { for requirement in feature.requirements {
             try require(ids.contains(requirement.probe) && (requirement.profiles ?? []).allSatisfy { wanted in profiles.contains { $0.id == wanted } }, "Unknown research prerequisite")
         } }
@@ -120,6 +123,9 @@ struct ResearchProbeResult: Codable, Sendable, Identifiable {
     let id: String; let title: ResearchText; let category: String; let command: String
     let outcome: String; let exitCode: Int32?; let stdout: String; let stderr: String; let durationSeconds: Double; let facts: [String: String]
     var localExitCode: Int32? = nil; var remoteExitCode: Int32? = nil
+    var trusted: Bool {
+        outcome == "success" && exitCode == 0 && (localExitCode ?? 0) == 0 && (remoteExitCode ?? 0) == 0
+    }
 }
 struct ResearchFeatureResult: Codable, Sendable, Identifiable {
     let id: String; let title: ResearchText; let state: String; let evidence: [ResearchText]; let limitations: ResearchText
@@ -196,6 +202,7 @@ final class FirmwareResearchCollector {
     let specification: ResearchSpecification; let connection: Connection; let mode: ConnectionMode; let resources: URL
     let cancellation: ResearchCancellation; let runner: ResearchProcessRunning; let expectedCID: String?
     let timeLimit: TimeInterval?
+    var selectedSSHProof: SSHReadProof?
     var redactor: ResearchRedactor
     init(specification: ResearchSpecification, connection: Connection, mode: ConnectionMode, resources: URL, cancellation: ResearchCancellation, expectedCID: String?, secrets: [String], runner: ResearchProcessRunning = ResearchBoundedRunner(), timeLimit: TimeInterval? = 8 * 60) {
         self.specification = specification; self.connection = connection; self.mode = mode; self.resources = resources; self.cancellation = cancellation; self.expectedCID = expectedCID; self.redactor = ResearchRedactor(secrets: secrets + [expectedCID ?? ""]); self.runner = runner
@@ -327,17 +334,33 @@ final class FirmwareResearchCollector {
             if let expectedCIDHash, let found = original["cid"] { try require(expectedCIDHash == found, "Connected modem identity differs from the expected modem.") }
             if original["cid"] == nil || original["boot"] == nil { report.warnings.append("CID or boot ID is unavailable. Device continuity has limited evidence; missing facts are not treated as compatible.") }
             if transport == "adb" && expectedCID == nil { report.warnings.append("The sole USB ADB device was selected. Its relationship to the configured WEB IP address is not established.") }
+            if let proof = selectedSSHProof {
+                try require(transport == "ssh" && proof.matchesResearchBinding(original), "SSH session changed before assessment.")
+            }
+            // Remember identifiers that become readable later without upgrading the initial binding.
+            var observed = original
+            func continues(_ response: ResearchCommandResult) -> Bool {
+                guard response.outcome == "success", response.status == 0 else { return false }
+                let current = Self.binding(response.stdout)
+                guard Self.sameDevice(observed, current) else { return false }
+                observed.merge(current) { initial, _ in initial }
+                return true
+            }
             for (index, probe) in specification.probes.enumerated() {
                 if cancellation.cancelled { report.outcome = "cancelled"; break }
                 if Date() >= deadline { report.outcome = "partial"; report.warnings.append("The eight-minute research time limit was reached."); break }
                 if total >= Self.totalLimit { report.outcome = "partial"; report.warnings.append("The 16 MiB collection limit was reached."); break }
                 let before = try execute(Self.bootstrap, transport: transport, serial: serial, timeout: min(12, max(1, Int(deadline.timeIntervalSinceNow))), limit: 16384, deadline: deadline)
-                if before.outcome != "success" || !Self.sameDevice(original, Self.binding(before.stdout)) { continuityLost = true; throw IMEIError.message("Device identity or boot changed, or continuity could no longer be checked; collection stopped.") }
+                if !continues(before) { continuityLost = true; throw IMEIError.message("Device identity or boot changed, or continuity could no longer be checked; collection stopped.") }
                 let value = try execute(probe.command, transport: transport, serial: serial, timeout: min(probe.timeoutSeconds, max(1, Int(deadline.timeIntervalSinceNow))), limit: min(probe.maxBytes, Self.totalLimit - total), deadline: deadline)
                 total += value.stdout.count + value.stderr.count
+                if transport == "ssh" && value.status == 255 {
+                    continuityLost = true
+                    throw IMEIError.message("SSH connection lost during collection.")
+                }
                 if value.outcome != "cancelled" {
                     let after = try execute(Self.bootstrap, transport: transport, serial: serial, timeout: min(12, max(1, Int(deadline.timeIntervalSinceNow))), limit: 16384, deadline: deadline)
-                    if after.outcome != "success" || !Self.sameDevice(original, Self.binding(after.stdout)) { continuityLost = true; throw IMEIError.message("Device identity or boot changed after a probe; that probe's output was discarded and collection stopped.") }
+                    if !continues(after) { continuityLost = true; throw IMEIError.message("Device identity or boot changed after a probe; that probe's output was discarded and collection stopped.") }
                 }
                 let stdout = redactor.output(value.stdout), stderr = redactor.output(value.stderr)
                 var facts = [String: String]()
@@ -359,8 +382,9 @@ final class FirmwareResearchCollector {
         report.authorization = "none"
         report.continuityVerified = report.continuityVerified ?? false
         report.bindingStrength = report.bindingStrength ?? "transport-only"
+        continuityLost = report.continuityVerified != true || report.outcome == "cancelled"
         report.observations = Self.observe(specification, results: report.probes, continuityLost: continuityLost)
-        report.profile = Self.profile(specification, results: report.probes)
+        report.profile = continuityLost ? nil : Self.profile(specification, results: report.probes)
         report.features = Self.assess(specification, results: report.probes, profile: report.profile, continuityLost: continuityLost, bindingComplete: report.bindingStrength == "full")
         report.finishedAt = ISO8601DateFormatter().string(from: Date()); progress(report, 1)
         return report
@@ -376,7 +400,7 @@ final class FirmwareResearchCollector {
         return definitions.map { item in
             let probe = results.first { $0.id == item.probe }
             let raw = probe?.facts[item.fact]
-            let trusted = !continuityLost && probe?.outcome == "success" && probe?.exitCode == 0
+            let trusted = !continuityLost && probe?.trusted == true
             let state: String
             if !trusted || raw == nil || ["", "unknown", "not-assessed", "not-performed", "conflicting"].contains(raw!.lowercased()) { state = "not-assessed" }
             else if ["missing", "absent"].contains(raw!.lowercased()) { state = "absent" }
@@ -387,34 +411,11 @@ final class FirmwareResearchCollector {
         }
     }
     static func profile(_ specification: ResearchSpecification, results: [ResearchProbeResult]) -> String? {
-        guard let identity = results.first(where: { $0.id == "identity" && $0.outcome == "success" }), let hashes = results.first(where: { $0.id == "firmware-hashes" && $0.outcome == "success" }) else { return nil }
-        let matches = specification.profiles.filter { profile in
-            guard hashes.facts["router_sha256"] == profile.routerSHA256 && identity.facts["architecture"] == profile.architecture else { return false }
-            if let firmware = profile.firmwareSHA256 { guard hashes.facts["firmware_sha256"] == firmware else { return false } }
-            else if (profile.identityRequirements ?? []).isEmpty { return false }
-            return (profile.identityRequirements ?? []).allSatisfy { requirement in
-                results.first { $0.id == requirement.probe && $0.outcome == "success" }?.facts[requirement.fact] == requirement.equals
-            }
-        }
-        return matches.count == 1 ? matches[0].id : nil
+        FirmwareIdentityAdapter.match(specification, results: results)
     }
-    static func assess(_ specification: ResearchSpecification, results: [ResearchProbeResult], profile: String?, continuityLost: Bool = false, bindingComplete: Bool = true) -> [ResearchFeatureResult] {
-        specification.features.filter { $0.platforms == nil || $0.platforms!.contains("macos") }.map { feature in
-            var blocked = false, unknown = continuityLost, evidence = [ResearchText]()
-            if continuityLost { evidence.append(.init(ru: "Непрерывность идентификации устройства нарушена", en: "Device continuity was lost")) }
-            if !feature.profiles.isEmpty && !feature.profiles.contains(profile ?? "") {
-                if let profile { blocked = true; evidence.append(.init(ru: "Профиль " + profile + " не поддерживается этой операцией программы", en: "Profile " + profile + " is not supported by this application operation")) }
-                else { unknown = true; evidence.append(.init(ru: "Нет совпадения с проверенным профилем прошивки", en: "No matching verified firmware profile")) }
-            }
-            for requirement in feature.requirements where (requirement.platforms == nil || requirement.platforms!.contains("macos")) && (requirement.profiles == nil || requirement.profiles!.contains(profile ?? "")) {
-                guard let result = results.first(where: { $0.id == requirement.probe }), result.outcome == "success", let value = result.facts[requirement.fact] else { unknown = true; evidence.append(.init(ru: requirement.label.ru + ": неизвестно", en: requirement.label.en + ": unknown")); continue }
-                if ["unknown", "not-assessed", "not-performed", "conflicting", ""].contains(value.lowercased()) { unknown = true; evidence.append(.init(ru: requirement.label.ru + ": не проверялось", en: requirement.label.en + ": not assessed")) }
-                else if value != requirement.equals { blocked = true; evidence.append(.init(ru: requirement.label.ru + ": не выполнено", en: requirement.label.en + ": not met")) }
-                else { evidence.append(.init(ru: requirement.label.ru + ": выполнено", en: requirement.label.en + ": met")) }
-            }
-            if !bindingComplete { unknown = true; evidence.append(.init(ru: "Нет полной привязки CID и загрузки; наблюдения не разрешают запись", en: "Full CID and boot binding is unavailable; observations do not authorize writes")) }
-            return ResearchFeatureResult(id: feature.id, title: feature.title, state: continuityLost ? "unknown" : blocked ? "blocked" : unknown ? "unknown" : "prerequisites_met", evidence: evidence, limitations: feature.limitations)
-        }
+    static func assess(_ specification: ResearchSpecification, results: [ResearchProbeResult], profile: String?, continuityLost: Bool = false, bindingComplete: Bool = true, issuesOnly: Bool = false) -> [ResearchFeatureResult] {
+        CapabilityPolicy.assess(specification, results: results, profile: profile, continuityLost: continuityLost,
+                                bindingComplete: bindingComplete, issuesOnly: issuesOnly)
     }
 }
 

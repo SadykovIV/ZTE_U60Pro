@@ -67,13 +67,19 @@ enum EsimTarget: String, Codable, CaseIterable, Sendable {
 
 struct EsimDiscoveredTarget: Decodable, Sendable {
     let target: EsimTarget
-    let card: EsimCardCheck
-    let snapshot: EsimSnapshot?
-    let networkSelected: Bool?
-    let operations: [String]
+    var card: EsimCardCheck
+    var snapshot: EsimSnapshot?
+    var networkSelected: Bool?
+    var operations: [String]
     let error: String?
     enum CodingKeys: String, CodingKey { case target, card, snapshot, operations, error, networkSelected = "network_selected" }
     var confirmed: Bool { card.kind == "euicc_confirmed" && snapshot != nil }
+    var cardDescription: String {
+        if confirmed { return "eUICC" }
+        if card.kind == "ordinary_sim" { return "Обычная SIM" }
+        if conclusivelyRead && card.reason == "not_present" { return "Карта отсутствует" }
+        return "Тип карты не определён"
+    }
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         target = try fields.decode(EsimTarget.self, forKey: .target)

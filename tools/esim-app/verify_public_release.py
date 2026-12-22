@@ -62,7 +62,10 @@ def main(receipt_name='public-release-verification.json'):
                 need(expected == data, 'Source correspondence mismatch '+member.name)
                 current_matches+=1
             need(str(ROOT).encode() not in data and str(Path.home()).encode() not in data,'Host path in source archive')
-        for name in [LPAC_VERSION_HEADER,'third_party/lpac/src/version.h.in','third_party/lpac/cmake/git-version.cmake','tools/build.py','tools/esim-app/build_runtime.py','tools/removable-euicc/certs/gsma-rsp-roots.pem','third_party/lpac/src/applet/version.h','ModemAgent/agent/src/esim/radio.rs','MacIMEI/Resources/VPN/manager.sh','LICENSE-SCOPE.md','tools/removable-euicc/device/component.json','tools/removable-euicc/device/COMPONENT-NOTICE.txt']:
+        for name in ['tools/generate_hardware_catalog.py', 'ModemAgent/hardware/catalog.json',
+                     'ModemAgent/agent/src/hardware/catalog.rs', 'ModemAgent/agent/src/hardware/mod.rs',
+                     'ModemAgent/web-app/src/data/capabilityIds.ts', 'ModemAgent/web-app/src/features/system/CapabilitiesTab.tsx',
+                     LPAC_VERSION_HEADER,'third_party/lpac/src/version.h.in','third_party/lpac/cmake/git-version.cmake','tools/build.py','tools/esim-app/build_runtime.py','tools/removable-euicc/certs/gsma-rsp-roots.pem','third_party/lpac/src/applet/version.h','ModemAgent/agent/src/esim/radio.rs','MacIMEI/Resources/VPN/manager.sh','LICENSE-SCOPE.md','tools/removable-euicc/device/component.json','tools/removable-euicc/device/COMPONENT-NOTICE.txt']:
             need(name in names,'Missing build input '+name)
     need(dependency_snapshot is not None and current_matches==count-1,'Missing bounded dependency snapshot')
     component_path=ROOT/'tools/removable-euicc/device/component.json'

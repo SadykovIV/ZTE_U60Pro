@@ -195,6 +195,9 @@ export const ruVpn: Record<string, string> = {
   "VPN profile checked and saved": "Профиль VPN проверен и сохранён",
   "VPN settings saved": "Настройки VPN сохранены",
   "VPN settings could not be updated. Refresh the status before retrying.": "Не удалось изменить настройки VPN. Обновите состояние перед повторной попыткой.",
+  "Could not read VPN status.": "Не удалось получить состояние VPN.",
+  "Connect the guest VPN and check the USB port before switching.": "Перед переключением подключите гостевой VPN и проверьте USB-порт.",
+  "The router could not restore the cable network. Check its settings from the main Wi-Fi.": "Роутер не смог восстановить сеть кабеля. Проверьте её настройки через основной Wi-Fi.",
   "Another modem operation is in progress. Try again when it finishes.": "На модеме выполняется другая операция. Повторите после её завершения.",
   "Finish the current modem update or setup before changing VPN settings.": "Сначала завершите обновление или настройку модема.",
   "Paste a profile link that starts with vless://.": "Вставьте ссылку профиля, начинающуюся с vless://.",
@@ -226,6 +229,8 @@ export const ruVpn: Record<string, string> = {
 
 export const vpnErrors: Record<string, string> = {
   "VPN_DELETE_CONFIRMATION_REQUIRED": "Update VPN components in the desktop app to delete groups of profiles or subscriptions.",
+  "VPN_CABLE_NOT_READY": "Connect the guest VPN and check the USB port before switching.",
+  "VPN_CABLE_RESTORE_FAILED": "The router could not restore the cable network. Check its settings from the main Wi-Fi.",
   "VPN_IKEV2_INVALID_SERVER": "Enter the VPN server hostname or IPv4 address without a URL or port.",
   "VPN_IKEV2_INVALID_ID": "Enter the server identity from its certificate.",
   "VPN_IKEV2_INVALID_USERNAME": "Enter your IKEv2 username without line breaks.",

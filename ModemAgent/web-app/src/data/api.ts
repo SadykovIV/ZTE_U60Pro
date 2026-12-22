@@ -497,6 +497,13 @@ function mapDns(d: Record<string, unknown>): DnsConfig {
   }
 }
 
+function mapCable(d: Record<string, unknown>) {
+  if ((d.network !== 'lan' && d.network !== 'guest') || typeof d.can_enable !== 'boolean' || typeof d.attached !== 'boolean')
+    throw new Error('Invalid cable status')
+  return { network: d.network, can_enable: d.can_enable, attached: d.attached,
+    reason: typeof d.reason === 'string' ? d.reason : '', backend: d.backend }
+}
+
 function mapLan(d: Record<string, unknown>): LanConfig {
   return {
     ipaddr: (d.ipaddr as string) || '',
@@ -581,7 +588,11 @@ function decodeUcs2Hex(hex: string): string {
 }
 
 function mapThermal(d: Record<string, unknown>): ThermalInfo {
-  return { cpu_temp_c: d.cpuss_temp as number | undefined }
+  const raw = d.cpuss_temp
+  const degrees = typeof raw === 'number' ? raw
+    : typeof raw === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw.trim())
+      ? Number(raw.trim()) : NaN
+  return { cpu_temp_c: degrees >= -60 && degrees <= 160 ? degrees : undefined }
 }
 
 function mapBatteryBspInfo(d: Record<string, unknown>): BatteryBspInfo {
@@ -622,6 +633,7 @@ function mapHome(d: Record<string, unknown>): HomeData {
 export const api = {
   // Home — single batched request
   home: () => get('/api/dashboard').then(mapHome),
+  capabilities: (signal: AbortSignal) => get('/api/capabilities', signal),
 
   // Device
   device: () => get('/api/device').then(mapDevice),
@@ -647,6 +659,8 @@ export const api = {
   // Router
   dnsGet: () => get('/api/router/dns').then(mapDns),
   dnsSet: (body: Record<string, unknown>) => put('/api/router/dns', body),
+  cableGet: () => get('/api/router/cable').then(mapCable),
+  cableSet: (guest: boolean) => put('/api/router/cable', { guest }).then(mapCable),
   lanGet: () => get('/api/router/lan').then(mapLan),
   lanSet: (body: Record<string, unknown>) => put('/api/router/lan', body),
 

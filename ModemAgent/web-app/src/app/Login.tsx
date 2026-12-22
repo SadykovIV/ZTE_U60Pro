@@ -47,7 +47,7 @@ export default function Login({ onAuthed }: { onAuthed: () => void }) {
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-accent text-white">
             <ISignal size={24} />
           </div>
-          <h1 className="text-lg font-bold text-ink">ZTE U60 Pro</h1>
+          <h1 className="text-lg font-bold text-ink">{t("Modem dashboard")}</h1>
           <p className="mt-0.5 text-[13px] text-ink2">{t("Sign in to the dashboard")}</p>
         </div>
 

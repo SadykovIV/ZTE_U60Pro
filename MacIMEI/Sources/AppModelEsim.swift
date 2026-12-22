@@ -4,7 +4,7 @@ import Foundation
     var esimTargetKey: String {
         [host, port, keyPath, knownHostsPath, channelSession?.summary.bootID ?? "", activeChannel?.rawValue ?? "", esimSelectedTarget?.rawValue ?? "", esimSnapshot?.eid ?? ""].joined(separator: "\n")
     }
-    var canReadEsim: Bool { canReadModem && !esimPreview }
+    var canReadEsim: Bool { canReadModem && !nonRootSession && !esimPreview }
     var canWriteEsim: Bool { canManage && canReadEsim && esimAuthorization == esimTargetKey && esimSelectedTarget != nil && esimSnapshot?.target == esimSelectedTarget && esimSnapshot?.writeReady == true }
     func canPerformEsim(_ operation: String) -> Bool { canWriteEsim && esimAllowedOperations.contains(operation) }
     var confirmedEsimTargets: [EsimDiscoveredTarget] { esimTargets.filter(\.confirmed) }
@@ -66,6 +66,14 @@ import Foundation
                 } else {
                     self.esimSnapshot = result.snapshot; self.esimCard = result.card
                     self.esimAllowedOperations = result.operations ?? []; self.esimNetworkSelected = result.networkSelected
+                    if let card = result.card, let i = self.esimTargets.firstIndex(where: { $0.target == target }) {
+                        var item = self.esimTargets[i]
+                        item.card = card
+                        item.snapshot = result.snapshot
+                        item.networkSelected = result.networkSelected
+                        item.operations = self.esimAllowedOperations
+                        self.esimTargets[i] = item
+                    }
                 }
                 self.esimAuthorization = self.esimCard == nil ? nil : self.esimTargetKey
                 if !((result.snapshot?.profiles.contains { $0.iccid == self.esimSelectedICCID }) ?? false) { self.esimSelectedICCID = nil }

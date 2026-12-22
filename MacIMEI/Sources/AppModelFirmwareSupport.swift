@@ -2,13 +2,16 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor extension AppModel {
-    var canCollectFirmwareSupport: Bool {
-        canReadModem && channelSession?.mode == .ssh && channelSession?.diagnosticSession != nil &&
+    var hasSelectedSSHSession: Bool {
+        connected && activeChannel == .ssh && channelSession?.mode == .ssh &&
+            channelSession?.diagnosticSession?.transport == "ssh" &&
             channelSession?.sshEndpoint == ConnectionRouter.sshEndpoint(connection)
     }
 
+    var canCollectFirmwareSupport: Bool { canReadModem && hasSelectedSSHSession }
+
     func firmwareSupportSelectionMatches(_ expected: Connection, session: ReadOnlyChannelSession) -> Bool {
-        connected && activeChannel == .ssh && channelSession === session && host == expected.host && port == expected.port &&
+        connected && activeChannel == .ssh && channelSession === session && connection.host == expected.host && port == expected.port &&
             keyPath == expected.keyPath && knownHostsPath == expected.knownHostsPath
     }
 

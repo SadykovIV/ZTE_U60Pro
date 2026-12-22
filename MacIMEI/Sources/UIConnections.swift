@@ -3,13 +3,32 @@ import SwiftUI
 extension ContentView {
     var connectionRoutingCard: some View {
         StudioCard {
-            Text(L10n.text("Web → ADB → агент и SSH → подключение по SSH"))
-                .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
+            HStack {
+                Button(L10n.text("Подключиться к модему"), action: model.connect)
+                    .buttonStyle(StudioButtonStyle(prominent: true)).disabled(!model.canRefreshModem)
+                if model.connected {
+                    Button(L10n.text("Возможности модема", "Modem capabilities")) {
+                        modemSection = .capabilities
+                        page = .modem
+                    }.buttonStyle(StudioButtonStyle())
+                }
+            }
+            if model.connected {
+                Text(L10n.text(model.connectionCapabilityText)).font(.system(size: 12))
+                    .foregroundStyle(StudioStyle.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if !model.connectionReason.isEmpty {
+                Label(L10n.text(model.connectionReason), systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12)).foregroundStyle(StudioStyle.warning)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            Text(L10n.text("Первичная настройка или восстановление SSH", "Set up or repair SSH"))
+                .font(.system(size: 14, weight: .semibold))
             Text(L10n.text("Основные файлы агента и SSH заменяются автоматически. Перед заменой сохраняется копия; пользовательские настройки и дополнительные компоненты сохраняются."))
                 .font(.system(size: 11)).foregroundStyle(StudioStyle.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button(L10n.text("Выполнить предварительную подготовку модема"), action: model.preparePreferredSSH)
-                    .buttonStyle(StudioButtonStyle(prominent: true)).disabled(!model.canPrepareModem)
+                    .buttonStyle(StudioButtonStyle()).disabled(!model.canPrepareModem)
                     .fixedSize(horizontal: false, vertical: true)
                 OperationInfoButton(topic: .preparation)
                 Spacer(minLength: 0)
@@ -23,14 +42,6 @@ extension ContentView {
                     .font(.system(size: 12)).foregroundStyle(StudioStyle.warning).fixedSize(horizontal: false, vertical: true)
             }
 
-            Button(L10n.text("Подключиться к модему"), action: model.connect)
-                .buttonStyle(StudioButtonStyle(prominent: true))
-                .disabled(model.busy || model.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if !model.connected && !model.connectionReason.isEmpty {
-                Label(L10n.text(model.connectionReason), systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12)).foregroundStyle(StudioStyle.warning)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
@@ -39,7 +50,10 @@ extension ContentView {
             Text(L10n.text("Все операции с модемом выполняются через SSH. USB ADB нужен для подготовки SSH; веб-панели открываются в браузере."))
                 .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             HStack {
-                connectionAvailabilityRow(.ssh)
+                VStack(alignment: .leading, spacing: 8) {
+                    connectionAvailabilityRow(.ssh)
+                    connectionAvailabilityRow(.adb)
+                }
                 Button(L10n.text("Проверить подключения"), action: model.discoverConnections)
                     .buttonStyle(StudioButtonStyle()).disabled(model.busy || model.terminalActive || model.host.isEmpty)
             }
@@ -85,7 +99,7 @@ extension ContentView {
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: status?.state == .available ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(status?.state == .available ? StudioStyle.accent : StudioStyle.secondary)
-            Text(mode.title).font(.system(size: 12, weight: .medium))
+            Text(L10n.text(mode.title)).font(.system(size: 12, weight: .medium))
             Text(L10n.text(status?.state.title ?? "Не проверен")).font(.system(size: 11))
             Spacer()
         }

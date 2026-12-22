@@ -80,9 +80,13 @@ export async function req(
   timeoutMs = 15_000,
   base = API_BASE,
   sendToken = true,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  const cancel = () => controller.abort()
+  if (signal?.aborted) cancel()
+  else signal?.addEventListener('abort', cancel, { once: true })
+  const timeout = setTimeout(cancel, timeoutMs)
   const headers: Record<string, string> = { ...(extraHeaders ?? {}) }
   if (_token && sendToken) headers['Authorization'] = `Bearer ${_token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -118,11 +122,13 @@ export async function req(
     }
     return (json.data ?? {}) as Record<string, unknown>
   } finally {
+    signal?.removeEventListener('abort', cancel)
     clearTimeout(timeout)
   }
 }
 
-export const get = (path: string) => req('GET', path)
+export const get = (path: string, signal?: AbortSignal) =>
+  req('GET', path, undefined, undefined, 15_000, API_BASE, true, signal)
 export const post = (path: string, body?: unknown, extraHeaders?: Record<string, string>) =>
   req('POST', path, body, extraHeaders)
 export const put = (path: string, body: unknown) => req('PUT', path, body)

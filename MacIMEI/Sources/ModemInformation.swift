@@ -470,6 +470,17 @@ printf '\nIPA_METADATA\nipa_snapshot=%s\nclose_ipa_acce=%s\nipa_disable=%s\nmapp
         if truncated { bytes.append(Data("\n[Вывод ограничен 512 КиБ]\n".utf8)) }
         return (bytes, status, truncated)
     }
+    // The lightweight SSH proof often omits hashes. Only comment on a measured
+    // image, and never infer profile identity or write access from a single hash.
+    static func imageWarning(_ hash: String?, resources: URL) -> String? {
+        guard let hash else { return nil }
+        guard let spec = try? ResearchSpecification.load(resources) else {
+            return "Не удалось сверить образ прошивки со встроенным списком. Диагностика выполнена в режиме чтения."
+        }
+        guard !spec.profiles.contains(where: { $0.firmwareSHA256 == hash }) else { return nil }
+        return "Контрольная сумма образа отсутствует во встроенном списке. Проверьте возможности модема для отдельных компонентов."
+    }
+
     private func sshDiagnosticSession(expected: DiagnosticDeviceExpectation) throws -> DiagnosticSession {
         let read: () throws -> SSHReadProof = {
             let result = try self.engine.transport.run(SSHReadProof.command, input: nil, timeout: 15)
@@ -503,8 +514,8 @@ printf '\nIPA_METADATA\nipa_snapshot=%s\nclose_ipa_acce=%s\nipa_disable=%s\nmapp
             selectionError = ActivityJournal.sanitize(error.localizedDescription)
             warnings.append("Сбор не начат: " + selectionError!)
         }
-        if !logsOnly, let session, session.readProof.firmwareHash != ModemEngine.firmwareHash {
-            warnings.append("Прошивка отличается от B31. Выполнено только чтение диагностики; разрешение на запись не изменено.")
+        if !logsOnly, let warning = Self.imageWarning(session?.readProof.firmwareHash, resources: engine.resources) {
+            warnings.append(warning)
         }
         let id = UUID().uuidString.lowercased(), directory = engine.root.appendingPathComponent("Diagnostics/" + id)
         try secureDirectory(directory)
