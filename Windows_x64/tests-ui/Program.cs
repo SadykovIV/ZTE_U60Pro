@@ -96,6 +96,7 @@ Check(MainWindow.ConnectionBrowserUri("192.0.2.2",false).AbsoluteUri=="http://19
 try{_=MainWindow.ConnectionBrowserUri("192.0.2.2/secret?x=1",true);Check(false,"invalid browser host rejected");}catch(ArgumentException){Check(true,"invalid browser host rejected");}
 using var session=HeadlessUnitTestSession.StartNew(typeof(TestApp));
 await session.Dispatch(()=> {
+ try {
  foreach(var language in new[]{"ru","en"})
  {
   Localization.SetLanguage(language,persist:false);
@@ -131,12 +132,12 @@ await session.Dispatch(()=> {
   FindButton(capabilityWindow,"Сохранить логи и журналы").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
   Check(measurements.Requests.Single().Parameters?["local_only"]=="true",language+" disconnected export never queries a previously selected modem");
   capabilityWindow.Close(); Pump();
-  var policyModem=new FakeModem{AllowPreparation=true,AllowRefresh=true,AllowFirmwarePolicy=true,ConnectSuccess=true};
+  var policyModem=new FakeModem{AllowPreparation=true,PrepareSuccess=true,AllowRefresh=true,AllowFirmwarePolicy=true,ConnectSuccess=true};
   var policyWindow=new MainWindow(policyModem,persistPreferences:false);policyWindow.Show();Pump();
   Check(!policyWindow.GetLogicalDescendants().OfType<CheckBox>().Any(c=>c.Name=="SkipFirmwareCheck"),language+" compatibility is automatic; no global firmware override");
   FindButton(policyWindow,"Выполнить предварительную подготовку модема").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
   Check(policyModem.Requests.Last().Operation==ModemOperation.PrepareSsh&&!policyModem.Requests.Last().Parameters!.ContainsKey("skip_firmware_check"),language+" preparation uses component eligibility without firmware override");
-  FindButton(policyWindow,"Подключиться").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+  NamedClick(policyWindow,"SetupBegin");
   Check(policyModem.Requests.Last().Operation==ModemOperation.Connect&&!policyModem.Requests.Last().Parameters!.ContainsKey("skip_firmware_check"),language+" SSH connection sends no firmware bypass");
   Set(policyWindow,"_page",2); Render(policyWindow);
   var beforeCancel = policyModem.Requests.Count;
@@ -271,6 +272,88 @@ await session.Dispatch(()=> {
   Check(adaptationModem.Operations==0&&adaptationModem.Requests.Count==0&&adaptationModem.Events.Count==0,language+" adaptation navigation, rendering and help never invoke collection or modem operations");
   adaptationWindow.Close();Pump();
  }
+ foreach (var route in Enum.GetValues<SetupPlan.Route>()) {
+  for (int mask=0;mask<8;mask++) {
+   var plan=new SetupPlan(); plan.Begin(route); plan.SelectAll(false);
+   var enabled=SetupPlan.Options.Where((op,i)=>(mask & (1<<i))!=0).ToArray();
+   foreach (var op in enabled) plan.Select(op,true);
+   var expected=(route==SetupPlan.Route.Connected?Array.Empty<ModemOperation>():new[]{ModemOperation.PrepareSsh}).Concat(enabled).ToArray();
+   if(!plan.Tasks.SequenceEqual(expected)||plan.CanReview!=(expected.Length>0))throw new Exception("Invalid setup tasks");
+   plan.Review();plan.Start();plan.SelectAll(false);
+   foreach(var op in expected) {if(!plan.Running)throw new Exception("Setup lost step"); plan.Confirm(op);}
+   if(plan.Running||plan.Completed!=expected.Length)throw new Exception("Invalid setup result");
+  }
+ }
+ Check(true,"Setup · 24 routes and selections preserve component order and dependencies");
+ foreach (var lang in new[]{"ru","en"}) {
+  Localization.SetLanguage(lang,persist:false);
+  foreach(var channel in new[]{"ssh","offline","adb","rejected"}) {
+   var auto=new FakeModem{WizardFixture=true,WizardChannel=channel,WizardFailure=channel=="rejected"?ModemOperation.Connect:null};
+   var detect=new MainWindow(auto,persistPreferences:false);detect.Show();Pump();
+   var start=detect.GetLogicalDescendants().OfType<Button>().Single(b=>b.Name=="SetupBegin");
+   Check(start.Content?.ToString()==(lang=="ru"?"Подключиться":"Connect"),lang+" one initial connection action");
+   NamedClick(detect,"SetupBegin");
+   var plan=(SetupPlan)Get(detect,"_setup")!;
+   Check(auto.Operations==1 && auto.Requests.Single().Operation==ModemOperation.Connect &&
+      plan.Step==(channel=="adb"?SetupPlan.Page.Components:SetupPlan.Page.Connection),lang+" auto connect "+channel);
+   if(channel=="ssh") {
+    NamedClick(detect,"SetupBegin");
+    Check(plan.Mode==SetupPlan.Route.Connected && !plan.RequiresAccess && auto.Operations==1,lang+" verified SSH never replays setup");
+   } else if(channel=="adb") {
+    NamedClick(detect,"SetupNext");
+    var fields=(Dictionary<string,TextBox>)Get(detect,"_secretFields")!;
+    Check(!fields.ContainsKey("web_password") && fields.ContainsKey("agent_password"),lang+" USB only requests the new dashboard password");
+   } else {
+    auto.WizardFailure=null;auto.WizardChannel="web";NamedClick(detect,"SetupBegin");
+    Check(auto.Operations==2 && plan.Step==SetupPlan.Page.Components,lang+" retry is available after "+channel);
+   }
+   detect.Close();Pump();
+  }
+  var installer=new FakeModem{WizardFixture=true};
+  var wizard=new MainWindow(installer,persistPreferences:false);wizard.Show();Pump();
+  void CaptureSetup(string name) {
+   using var frame=wizard.CaptureRenderedFrame()??throw new Exception("No setup frame");
+   frame.Save(Path.Combine(screenshots,"windows-setup-"+name+"-"+lang+".png"));
+  }
+  CaptureSetup("start");
+  NamedClick(wizard,"SetupBegin");CaptureSetup("options");
+  var current=(SetupPlan)Get(wizard,"_setup")!;
+  Check(current.Full && installer.Operations==1 && installer.Requests[0].Operation==ModemOperation.Connect &&
+    installer.Requests[0].Parameters!["detect_setup"]=="true" && !installer.Requests[0].Parameters!.Keys.Any(k=>k.Contains("password")),lang+" opening full setup only checks access");
+  NamedClick(wizard,"SetupCustom");
+  wizard.GetLogicalDescendants().OfType<CheckBox>().Single(b=>b.Name=="SetupInstallVpn").IsChecked=true;Pump();
+  Check(current.Tasks.SequenceEqual(new[]{ModemOperation.PrepareSsh,ModemOperation.InstallVpn}),lang+" custom wizard only includes the base and selected VPN");
+  CaptureSetup("custom");
+  NamedClick(wizard,"SetupNext");
+  var install=wizard.GetLogicalDescendants().OfType<Button>().Single(b=>b.Name=="SetupInstall");
+  Check(!install.IsEnabled,lang+" incomplete credentials block installation");
+  var inputs=(Dictionary<string,TextBox>)Get(wizard,"_secretFields")!;
+  inputs["web_password"].Text="synthetic"; inputs["agent_password"].Text="synthetic";Pump();
+  Check(install.IsEnabled && inputs.Values.All(x=>x.PasswordChar!='\0'),lang+" both passwords are masked");
+  NamedClick(wizard,"SetupBack");NamedClick(wizard,"SetupFull");NamedClick(wizard,"SetupNext");
+  CaptureSetup("review");
+  Check(installer.Operations==1,lang+" reviewing the plan never writes");
+  NamedClick(wizard,"SetupInstall");
+  Check(current.Step==SetupPlan.Page.Result && current.Completed==4 && current.Error==null &&
+    installer.Requests.Skip(1).Select(r=>r.Operation).SequenceEqual(current.Tasks),lang+" full wizard performs the four operations in order");
+  Check(installer.Requests.Skip(2).All(r=>r.Parameters?.Count==0) && ((Dictionary<string,string>)Get(wizard,"_preparationSecrets")!).Count==0,
+    lang+" no credentials reach optional components or completion page");
+  CaptureSetup("result");
+  NamedClick(wizard,"SetupDone");CaptureSetup("connected");
+  NamedClick(wizard,"SetupBegin");
+  current=(SetupPlan)Get(wizard,"_setup")!;
+  Check(!current.RequiresAccess && !current.CanReview,lang+" connected wizard starts without any base write");
+  NamedClick(wizard,"SetupFull");NamedClick(wizard,"SetupNext");
+  installer.WizardFailure=ModemOperation.InstallLauncher;
+  NamedClick(wizard,"SetupInstall");
+  Check(current.Completed==1 && current.Error!=null && installer.Requests.Count==7 && installer.Requests.Last().Operation==ModemOperation.InstallLauncher,
+    lang+" failure stops before localization and never repeats SSH setup");
+  NamedClick(wizard,"SetupDone");NamedClick(wizard,"SetupBegin");NamedClick(wizard,"SetupFull");NamedClick(wizard,"SetupNext");
+  Set(wizard,"_snapshot",installer.Snapshot with{SessionId=Guid.NewGuid()});NamedClick(wizard,"SetupInstall");
+  Check(installer.Requests.Count==7,lang+" switching sessions invalidates the plan");
+  wizard.Close();Pump();
+ }
+
  foreach(var language in new[]{"ru","en"}) {
   Localization.SetLanguage(language,persist:false);
   var modem=new FakeModem();var window=new MainWindow(modem,persistPreferences:false);window.Show();Pump();
@@ -564,7 +647,7 @@ await session.Dispatch(()=> {
  Check(diagnostics.Requests.Last().Operation==ModemOperation.ExportDiagnostics,"reports exports application diagnostics through unchanged operation");
  Check(diagnostics.Requests.All(r=>r.Operation is ModemOperation.DiscoverConnections or ModemOperation.EnableDiagnosticAdb or ModemOperation.RefreshAccess or ModemOperation.ExportDiagnostics or ModemOperation.SetAdbEnabled or ModemOperation.RefreshAdbState),"navigation never dispatches install/reboot/profile or tool mutation");
  NamedClick(panel,"Section0-0");
- FindButton(panel,"Подключиться").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+ NamedClick(panel,"SetupBegin");
  Check(diagnostics.Requests.Last().Operation==ModemOperation.Connect&&!diagnostics.Requests.Last().Parameters!.ContainsKey("mode")&&!diagnostics.Requests.Last().Parameters!.ContainsKey("web_password")&&!diagnostics.Requests.Last().Parameters!.ContainsKey("agent_password"),"ordinary connection is SSH-only with no Web/agent auth parameters");
  NamedClick(panel,"Navigation5");Check(!FindButton(panel,"Проверить утилиты").IsEnabled,"offline utility check waits for SSH");
  Set(panel,"_snapshot",new DeviceSnapshot(true,"Synthetic SSH",ConnectionMode:"SSH"));
@@ -572,6 +655,7 @@ await session.Dispatch(()=> {
  appForm["host"]=diagnostics.Settings.Host;appForm["key_path"]=diagnostics.Settings.KeyPath;appForm["known_hosts_path"]=diagnostics.Settings.KnownHostsPath;
  Render(panel);Check(FindButton(panel,"Проверить утилиты").IsEnabled,"connected diagnostic utility maintenance remains in Applications");
  panel.Close();Pump();
+ } catch(Exception error) { Console.WriteLine("FAIL "+error);Environment.Exit(1); }
 },CancellationToken.None);
 Check(before.AsSpan().SequenceEqual(SHA256.HashData(File.ReadAllBytes(lockPath))),"Windows publication lock unchanged");
 static void Toggle(CheckBox checkbox){checkbox.GetType().GetMethod("Toggle",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(checkbox,null);Pump();}
@@ -593,6 +677,8 @@ internal sealed class FakeTerminal:ITerminalSession {
  public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
 }
 internal sealed class FakeModem:IModemService {
+ public bool WizardFixture; public ModemOperation? WizardFailure;
+ public string WizardChannel = "web";
  public bool AllowFirmwarePolicy; public int EsimCalls,TerminalCalls;
  public Task<ZteImeiStudio.Windows.Esim.EsimResult> RunEsimAsync(ZteImeiStudio.Windows.Esim.EsimRequest request,IProgress<string>? progress,CancellationToken ct=default){EsimCalls++;throw new Exception("Unexpected eSIM");}
  public ConnectionSettingsSnapshot? PreparedSettings;public Action? OnPrepare;public ConnectionSettingsSnapshot Settings=new(); public ConnectionSettingsSnapshot GetConnectionSettings()=>Settings;
@@ -605,7 +691,25 @@ internal sealed class FakeModem:IModemService {
         new("vpn",label,"unknown",[label],label),new("agent",label,"blocked",[label],label)]));
  }
  public Task<DeviceSnapshot> GetDeviceSnapshotAsync(CancellationToken ct=default)=>Task.FromResult(Snapshot);
- public Task<OperationResult> RunAsync(OperationRequest request,CancellationToken ct=default){Operations++;Requests.Add(request);if(AllowFirmwarePolicy&&request.Operation is (ModemOperation.CancelImei or ModemOperation.InstallCustomAgent or ModemOperation.InstallAgent or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization))return Task.FromResult(new OperationResult(true,"Synthetic agent updated"));if(AllowRefresh&&request.Operation==ModemOperation.RefreshMemory)return Task.FromResult(new OperationResult(true,"Memory refreshed"));if(AllowRefresh&&request.Operation is ModemOperation.Connect or ModemOperation.RefreshDevice){if(request.Operation==ModemOperation.Connect&&ConnectSuccess){Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",Status="Synthetic SSH ready"};Settings=Settings with{Host=request.Parameters!["host"],KeyPath=request.Parameters["key_path"],KnownHostsPath=request.Parameters["known_hosts_path"]};}return Task.FromResult(new OperationResult(request.Operation==ModemOperation.RefreshDevice||ConnectSuccess,ConnectSuccess?"Synthetic SSH ready":"Закреплённый SSH host key не найден."));}if(AllowBackupCheck&&request.Operation==ModemOperation.VerifyBackupKey)return Task.FromResult(new OperationResult(BackupCheckSuccess,BackupCheckSuccess?"Ключ и формат бэкапа подтверждены. Это не разрешает восстановление или установку компонентов.":"Не удалось подтвердить ключ или формат архива бэкапа.",Values:BackupCheckSuccess?new Dictionary<string,string>{{"backup_firmware","FLY_CN_MU5250V1.0.0B13"},{"backup_inner","BD_FLYMODEMMU5250V1.0.0B28"},{"backup_entries","1"},{"backup_sha256",new string('a',64)}}:null));if(AllowDiagnostics&&request.Operation is ModemOperation.DiscoverConnections or ModemOperation.EnableDiagnosticAdb or ModemOperation.RefreshAccess or ModemOperation.ExportDiagnostics or ModemOperation.SetAdbEnabled or ModemOperation.RefreshAdbState or ModemOperation.Connect)return Task.FromResult(new OperationResult(false,"Synthetic diagnostic response; no device."));if(AllowPreparation&&request.Operation==ModemOperation.CancelComponentCleanup){Snapshot=Snapshot with{PreparationPending=false,ComponentCleanupPending=false,IsConnected=false};if(PreparedSettings is{} cancelledReady)Settings=cancelledReady;OnPrepare?.Invoke();return Task.FromResult(new OperationResult(true,"Synthetic cancelled"));}if(AllowPreparation&&request.Operation==ModemOperation.PrepareSsh){Events.Add("prepare");Snapshot=Snapshot with{PreparationPending=!PrepareSuccess};if(PreparedSettings is{} ready){Settings=ready;Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",IpAddress=ready.Host};}OnPrepare?.Invoke();if(ThrowPrepare)throw new IOException("Synthetic preparation interruption");return Task.FromResult(new OperationResult(PrepareSuccess,PrepareSuccess?"Synthetic preparation complete":"Synthetic preflight refused; no writes."));}throw new Exception("Unexpected modem operation");}
+ public Task<OperationResult> RunAsync(OperationRequest request,CancellationToken ct=default){Operations++;Requests.Add(request);if(WizardFixture)
+ {
+    if(request.Operation==ModemOperation.Connect)
+    {
+        if(WizardChannel=="ssh") Snapshot=new(true,"SSH",ConnectionMode:"SSH",IsRoot:true,SessionId:Guid.NewGuid(),IpAddress:Settings.Host);
+        return Task.FromResult(new OperationResult(request.Operation!=WizardFailure,Localization.IsEnglish?"Modem found.":"Модем найден.",Values:
+          new Dictionary<string,string>{{"setup_channel",WizardChannel}}));
+    }
+    if(request.Operation==ModemOperation.PrepareSsh)
+    {
+        Settings=Settings with {Host=request.Parameters!["host"],KeyPath="preview-key",KnownHostsPath="preview-hosts"};
+        Snapshot=new(true,"SSH",ConnectionMode:"SSH",IsRoot:true,SessionId:Guid.NewGuid(),IpAddress:Settings.Host);
+    }
+    else if(!SetupPlan.Options.Contains(request.Operation))throw new Exception("Unexpected setup operation");
+    var resultText=request.Operation==WizardFailure?"Test error":Localization.IsEnglish?"Ready":"Готово";
+    return Task.FromResult(new OperationResult(request.Operation!=WizardFailure,resultText,Values:
+      new Dictionary<string,string>{{"launcher_ready","true"}}));
+ }
+ if(AllowFirmwarePolicy&&request.Operation is (ModemOperation.CancelImei or ModemOperation.InstallCustomAgent or ModemOperation.InstallAgent or ModemOperation.RefreshAgent or ModemOperation.RefreshLocalization))return Task.FromResult(new OperationResult(true,"Synthetic agent updated"));if(AllowRefresh&&request.Operation==ModemOperation.RefreshMemory)return Task.FromResult(new OperationResult(true,"Memory refreshed"));if(AllowRefresh&&request.Operation is ModemOperation.Connect or ModemOperation.RefreshDevice){if(request.Operation==ModemOperation.Connect&&ConnectSuccess){Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",Status="Synthetic SSH ready"};Settings=Settings with{Host=request.Parameters!["host"],KeyPath=request.Parameters["key_path"],KnownHostsPath=request.Parameters["known_hosts_path"]};}return Task.FromResult(new OperationResult(request.Operation==ModemOperation.RefreshDevice||ConnectSuccess,ConnectSuccess?"Synthetic SSH ready":"Закреплённый SSH host key не найден."));}if(AllowBackupCheck&&request.Operation==ModemOperation.VerifyBackupKey)return Task.FromResult(new OperationResult(BackupCheckSuccess,BackupCheckSuccess?"Ключ и формат бэкапа подтверждены. Это не разрешает восстановление или установку компонентов.":"Не удалось подтвердить ключ или формат архива бэкапа.",Values:BackupCheckSuccess?new Dictionary<string,string>{{"backup_firmware","FLY_CN_MU5250V1.0.0B13"},{"backup_inner","BD_FLYMODEMMU5250V1.0.0B28"},{"backup_entries","1"},{"backup_sha256",new string('a',64)}}:null));if(AllowDiagnostics&&request.Operation is ModemOperation.DiscoverConnections or ModemOperation.EnableDiagnosticAdb or ModemOperation.RefreshAccess or ModemOperation.ExportDiagnostics or ModemOperation.SetAdbEnabled or ModemOperation.RefreshAdbState or ModemOperation.Connect)return Task.FromResult(new OperationResult(false,"Synthetic diagnostic response; no device."));if(AllowPreparation&&request.Operation==ModemOperation.CancelComponentCleanup){Snapshot=Snapshot with{PreparationPending=false,ComponentCleanupPending=false,IsConnected=false};if(PreparedSettings is{} cancelledReady)Settings=cancelledReady;OnPrepare?.Invoke();return Task.FromResult(new OperationResult(true,"Synthetic cancelled"));}if(AllowPreparation&&request.Operation==ModemOperation.PrepareSsh){Events.Add("prepare");Snapshot=Snapshot with{PreparationPending=!PrepareSuccess};if(PreparedSettings is{} ready){Settings=ready;Snapshot=Snapshot with{IsConnected=true,ConnectionMode="SSH",IpAddress=ready.Host};}OnPrepare?.Invoke();if(ThrowPrepare)throw new IOException("Synthetic preparation interruption");return Task.FromResult(new OperationResult(PrepareSuccess,PrepareSuccess?"Synthetic preparation complete":"Synthetic preflight refused; no writes."));}throw new Exception("Unexpected modem operation");}
  public Task<ResearchReport> CollectFirmwareResearchAsync(IReadOnlyDictionary<string,string> parameters,IProgress<ResearchProgress>? progress,CancellationToken ct=default){if(!AllowPreparation&&!AllowDiagnostics)throw new Exception("Unexpected research");ResearchParameters=parameters;Events.Add("research");return Task.FromResult(new ResearchReport(1,"fixture",DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,"partial","ADB",null,"test",7,[],[],[],BindingStrength:"transport-only"));}
  public Task<ResearchReport> CollectPreparationResearchAsync(IReadOnlyDictionary<string,string> parameters,IProgress<ResearchProgress>? progress,CancellationToken ct=default){ResearchParameters=parameters;Events.Add("bootstrap-research");return Task.FromResult(new ResearchReport(1,"fixture",DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,"partial","ADB",null,"test",7,[],[],[],BindingStrength:"transport-only"));}
  public Task<IReadOnlyList<BackupInfo>> ListBackupsAsync(CancellationToken ct=default)=>Task.FromResult<IReadOnlyList<BackupInfo>>([]);

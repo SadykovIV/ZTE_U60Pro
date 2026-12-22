@@ -464,7 +464,7 @@ try
         Check(status.Profiles.Single().UpdateAvailable && status.Profiles.Single().RemovedFromSubscription);
         Check(status.Profiles.Single().Warnings!.SequenceEqual(new[] { "VPN_INSECURE_TLS", "VPN_IPV6_GUEST_DISABLED", "VPN_SPX_PRESERVED", "NAME_TRUNCATED" }));
 
-        Check(status.Subscriptions!.Single().Host == "example.test" && status.Subscriptions.Single().ProfileCount == 1);
+        Check(status.Subscriptions!.Single() is { Host: "example.test", ProfileCount: 1 });
         Check(!(await service.ActivateVpnProfileAsync(id)).Profiles.Single().UpdateAvailable);
         const string other = "22222222-2222-2222-2222-222222222222";
         shell.ProfileState["profiles"]!.AsArray().Add(new JsonObject { ["id"] = other, ["name"] = "AWG", ["transport"] = "udp", ["active"] = false });

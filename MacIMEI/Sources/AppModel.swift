@@ -35,6 +35,9 @@ import AppKit
     @Published var skipFirmwareCheck = false
     @Published var backupSuffix = ""
     @Published var setupPending = false
+    @Published var setup = SetupPlan()
+    var setupHost: String?
+    weak var setupSession: ReadOnlyChannelSession?
     @Published var componentCleanupPending = false
     @Published var coreReplacementPending = false
     @Published var componentCleanupCanCancel = false

@@ -99,6 +99,7 @@ struct ContentView: View {
     @StudioState var administrationSection: AdministrationSection = .access
     @StudioState var applicationSection: ApplicationSection = .installed
     @StudioState var expandedApplication: String?
+    @StudioState var advancedSetup = false
     @StudioState var settingsExpanded = false
     @StudioState var copiedLog = false
     @AppStorage(L10n.preferenceKey) var interfaceLanguage = "ru"
@@ -149,6 +150,9 @@ struct ContentView: View {
         .onDisappear { model.clearPreparationCredentials() }
         .sheet(isPresented: $aboutPresented) { aboutSheet }
         .onChange(of: page) { model.recordNavigation($0.rawValue) }
+        .onChange(of: page == .preparation && preparationSection == .connection) { active in
+            if !active { model.clearPreparationCredentials() }
+        }
     }
 
     var sidebar: some View {
@@ -209,7 +213,7 @@ struct ContentView: View {
                 HStack(spacing: 7) {
                     Circle().fill(model.connected ? StudioStyle.accent : StudioStyle.secondary)
                         .frame(width: 6, height: 6)
-                    Text(L10n.text(model.connectionLabel))
+                    Text(model.setupFoundModem ? L10n.text("Модем найден", "Modem found") : L10n.text(model.connectionLabel))
                         .font(.system(size: 11, weight: .medium))
                 }
                 Text(L10n.text(model.host.isEmpty ? "192.168.0.1" : model.host))
@@ -382,8 +386,13 @@ struct ContentView: View {
 
     var connectionPage: some View {
         VStack(alignment: .leading, spacing: 18) {
-            connectionParametersCard
-            connectionRoutingCard
+            setupCard
+            if model.setup.step == .connection {
+                DisclosureGroup(L10n.text("Дополнительно · SSH, ADB и восстановление", "Advanced · SSH, ADB and repair"), isExpanded: $advancedSetup) {
+                    connectionParametersCard.padding(.top, 12)
+                    connectionRoutingCard.padding(.top, 10)
+                }.font(.system(size: 12, weight: .medium))
+            }
         }
     }
     var connectionParametersCard: some View {
@@ -395,7 +404,7 @@ struct ContentView: View {
                 Text(model.channelSummary?.fields["architecture"] ?? "SSH").font(.system(size: 11)).foregroundStyle(StudioStyle.secondary)
             }
             HStack(alignment: .bottom, spacing: 14) {
-                StudioField(label: "АДРЕС МОДЕМА", placeholder: "192.168.0.1", text: Binding(get: { model.host }, set: { model.editConnectionHost($0) }))
+                Text(model.host).font(.system(size: 13, design: .monospaced))
                 StudioField(label: "SSH-ПОРТ", placeholder: "2222", text: Binding(get: { model.port }, set: { model.editConnectionPort($0) }))
                     .frame(width: 100)
             }.disabled(model.busy || model.terminalActive)
@@ -442,7 +451,7 @@ struct ContentView: View {
             SecureField(L10n.text(placeholder), text: text)
                 .textFieldStyle(.plain).font(.system(size: 13))
                 .padding(12).background(StudioStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel(L10n.text(label == "ПАРОЛЬ WEB" ? "Пароль веб-интерфейса" : label == "ПАРОЛЬ АГЕНТА" ? "Пароль агента" : "Ключ бэкапа"))
+                .accessibilityLabel(L10n.text(label == "ПАРОЛЬ WEB" ? "Пароль веб-интерфейса" : label == "ПАРОЛЬ АГЕНТА" ? "Пароль агента" : label.hasPrefix("КЛЮЧ") ? "Ключ бэкапа" : label))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 

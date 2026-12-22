@@ -242,7 +242,11 @@ public sealed partial class WindowsModemService : IModemService
                 case ModemOperation.ExportDiagnostics:
                     result = await ExportLocalDiagnosticsAsync(Param(p, "local_only") == "true", cancellationToken); break;
                 case ModemOperation.DiscoverConnections: result = await DiscoverAsync(p,cancellationToken); break;
-                case ModemOperation.Connect: result = await ConnectAsync(p,cancellationToken); break;
+                case ModemOperation.Connect:
+                    result = Param(p, "detect_setup") == "true"
+                        ? await DiscoverAsync(p, cancellationToken, forSetup: true)
+                        : await ConnectAsync(p, cancellationToken);
+                    break;
                 case ModemOperation.VerifyBackupKey: result = await VerifyBackupKeyAsync(p,cancellationToken); break;
                 case ModemOperation.CollectFirmwareAdaptation:
                 {
@@ -294,6 +298,9 @@ public sealed partial class WindowsModemService : IModemService
                         LauncherMetrics = launcher.Layout is null ? null : string.Join(',', launcher.Layout.Metrics.Where(x => x.Enabled).Select(x => x.Id)),
                         LauncherMetricOrder = launcher.Layout is null ? null : string.Join(',', launcher.Layout.Metrics.Select(x => x.Id)),
                         LauncherPages = launcher.Pages is null ? null : string.Join(',', launcher.Pages.Order) };
+                    _operationValues = new Dictionary<string,string> {
+                        ["launcher_ready"] = launcher.State == "ready" && launcher.Running ? "true" : "false"
+                    };
                     result = launcher.Detail ?? (request.Operation == ModemOperation.InstallEsimLauncher ? "Страница eSIM установлена на экран модема. Профили не изменены." : launcher.State); break;
                 case ModemOperation.ApplyLauncherPages:
                     RequireSsh();
@@ -434,16 +441,60 @@ public sealed partial class WindowsModemService : IModemService
         }
     }
 
-    private async Task<string> DiscoverAsync(IReadOnlyDictionary<string,string>? parameters,CancellationToken ct)
+    private async Task<string> DiscoverAsync(IReadOnlyDictionary<string,string>? parameters,CancellationToken ct, bool forSetup = false)
     {
         var host = Param(parameters,"host",_host);
         if (!System.Net.IPAddress.TryParse(host,out var address) || address.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("Введите IPv4-адрес модема.");
         var status = new List<string>();
         var sshOpen = false;
+        var sshReady = false;
+        var trustRejected = false;
+        var adbReady = false;
         using (var tcp = new TcpClient())
         {
             try { await tcp.ConnectAsync(host,_port,ct).AsTask().WaitAsync(TimeSpan.FromSeconds(3),ct); sshOpen = true; }
             catch { status.Add("SSH: недоступен"); }
+        }
+        if (forSetup)
+        {
+            // A responding SSH endpoint must either pass normal session verification
+            // or report the access error. Never reinterpret it as a new installation.
+            if (sshOpen)
+            {
+                if (!File.Exists(Param(parameters, "key_path", _keyPath)) ||
+                    !File.Exists(Param(parameters, "known_hosts_path", _knownHostsPath)))
+                    throw new InvalidOperationException(Localization.IsEnglish ? "SSH responded, but sign-in was not verified. Check the address and keys under Advanced." : "Модем отвечает по SSH, но вход не подтверждён. Проверьте адрес и ключи в разделе «Дополнительно».");
+                return await ConnectAsync(parameters, ct);
+            }
+            ct.ThrowIfCancellationRequested();
+            DisconnectSsh("Нет подключения");
+            var multiple = false;
+            try
+            {
+                var devices = (await _adb.InspectUsbAsync(ct)).ReadyDevices;
+                multiple = devices.Count > 1;
+                if (devices.Count == 1)
+                {
+                    await new OnboardingEngine(host, _storage, _resources, _adb).ReadAdbIdentityAsync(devices[0].Serial, null, ct);
+                    adbReady = true;
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { /* The stock Web service can still respond. */ }
+            if (multiple) throw new InvalidOperationException(Localization.IsEnglish ? "Multiple USB devices detected. Leave only the intended modem connected and try again." : "Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку.");
+            if (!adbReady)
+            {
+                using var web = new ModemWebClient(host);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromSeconds(6));
+                try { await web.ProbeAsync(limit.Token); }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException(Localization.IsEnglish ? "No response from the modem. Check the address, the modem’s main Wi-Fi and the USB cable, then click Connect again." : "Модем не отвечает. Проверьте адрес, подключение к основной сети Wi-Fi модема и USB-кабель. Затем нажмите «Подключиться» ещё раз.");
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            _operationValues = new Dictionary<string, string> { ["setup_channel"] = adbReady ? "adb" : "web" };
+            return Localization.IsEnglish ? "Modem found." : "Модем найден.";
         }
         if (sshOpen)
         {
@@ -456,10 +507,10 @@ public sealed partial class WindowsModemService : IModemService
                 {
                     var ssh = new SshTransport(host,_port,key,known);
                     var reply = await ssh.RunAsync("id -u",timeout:TimeSpan.FromSeconds(10),ct:ct);
-                    status.Add(reply.Success && Encoding.UTF8.GetString(reply.Stdout).Trim() == "0"
-                        ? "SSH: доступен, root подтверждён" : "SSH: вход не подтверждён");
+                    sshReady = reply.Success && Encoding.UTF8.GetString(reply.Stdout).Trim() == "0";
+                    status.Add(sshReady ? "SSH: доступен, root подтверждён" : "SSH: вход не подтверждён");
                 }
-                catch (SshTrustException) { status.Add("SSH: ключ сервера изменился"); }
+                catch (SshTrustException) { trustRejected = true; status.Add("SSH: ключ сервера изменился"); }
                 catch (Renci.SshNet.Common.SshAuthenticationException) { status.Add("SSH: ключ пользователя не принят"); }
                 catch (Exception) { status.Add("SSH: порт доступен, вход не подтверждён"); }
             }
@@ -471,12 +522,16 @@ public sealed partial class WindowsModemService : IModemService
             if (devices.Count == 1)
             {
                 var probe = await _adb.ShellAsync(devices[0].Serial,"id -u",TimeSpan.FromSeconds(10),ct);
-                status.Add(probe.Success && Encoding.UTF8.GetString(probe.Stdout).Trim() == "0"
-                    ? "ADB: доступен, root подтверждён" : "ADB: доступен, root не подтверждён");
+                adbReady = probe.Success && Encoding.UTF8.GetString(probe.Stdout).Trim() == "0";
+                status.Add(adbReady ? "ADB: доступен, root подтверждён" : "ADB: доступен, root не подтверждён");
             }
             else status.Add(devices.Count == 0 ? "ADB: " + inventory.UnavailableReason : "ADB: несколько USB-устройств");
         }
         catch (Exception e) { status.Add("ADB: " + e.Message); }
+        _operationValues = new Dictionary<string,string> {
+            ["ssh_rejected"] = trustRejected ? "true" : "false",
+            ["ssh_ready"] = sshReady ? "true" : "false", ["adb_ready"] = adbReady ? "true" : "false"
+        };
         return string.Join(" · ",status);
     }
 

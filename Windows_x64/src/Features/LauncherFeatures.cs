@@ -128,6 +128,8 @@ public sealed partial class DeviceFeatureService
         {
             var before = await ReadLauncherStatusAsync(identity, ct);
             Check(before.CanInstall && before.Layout is not null && before.Pages is not null, before.Detail ?? "Launcher не поддерживается на этом устройстве.");
+            if (requested is null && !includeEsim && before.State == "ready" && before.Running)
+                return (Status: before, Identity: identity);
             var savedLayout = before.Layout!.Encode();
             var savedPages = before.Pages!;
             var desiredPages = requested ?? (includeEsim ? savedPages.IncludeEsim() : savedPages);

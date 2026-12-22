@@ -3,25 +3,6 @@ import SwiftUI
 extension ContentView {
     var connectionRoutingCard: some View {
         StudioCard {
-            HStack {
-                Button(L10n.text("Подключиться к модему"), action: model.connect)
-                    .buttonStyle(StudioButtonStyle(prominent: true)).disabled(!model.canRefreshModem)
-                if model.connected {
-                    Button(L10n.text("Возможности модема", "Modem capabilities")) {
-                        modemSection = .capabilities
-                        page = .modem
-                    }.buttonStyle(StudioButtonStyle())
-                }
-            }
-            if model.connected {
-                Text(L10n.text(model.connectionCapabilityText)).font(.system(size: 12))
-                    .foregroundStyle(StudioStyle.secondary).fixedSize(horizontal: false, vertical: true)
-            } else if !model.connectionReason.isEmpty {
-                Label(L10n.text(model.connectionReason), systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12)).foregroundStyle(StudioStyle.warning)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            Divider()
             Text(L10n.text("Первичная настройка или восстановление SSH", "Set up or repair SSH"))
                 .font(.system(size: 14, weight: .semibold))
             Text(L10n.text("Основные файлы агента и SSH заменяются автоматически. Перед заменой сохраняется копия; пользовательские настройки и дополнительные компоненты сохраняются."))

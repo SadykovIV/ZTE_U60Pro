@@ -1,4 +1,4 @@
-# Сборка ZTE U60Pro Manager 1.34
+# Сборка ZTE U60Pro Manager 1.35
 
 
 Сборка не использует приватный рабочий проект, бэкапы или подключённый модем.
@@ -36,7 +36,7 @@ SSClash в нём нет. Лицензии входят в комплект, с�
 `build.py` последовательно собирает runtime eSIM (lpac/bridge), расширение экрана, VPN-контроллер, агент eSIM,
 веб-панель, C-помощники и `zte-timeout`, обновляет зависимые SHA-256 и собирает `.app`/ZIP. Три помощника IMEI компилируются из текущих C-исходников до синхронизации Windows. Команда `python3 MacIMEI/DeviceHelpers/build.py --check` сверяет исходники, общий заголовок и файлы ELF с манифестом сборки. Оба клиента упаковывают помощники с одним набором SHA-256.
 Пути домашнего каталога в Rust и Swift переназначаются перед компиляцией.
-Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.34-arm64.zip` и `build-manifest.json`.
+Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.35-arm64.zip` и `build-manifest.json`.
 Rust-рецепт использует offline-сборку после `cargo fetch --locked`; для первой сборки нужен доступ к закреплённым crates. Сборка подписывается ad-hoc; сертификат разработчика и нотарификация не требуются.
 
 Проверка ABI расширения на исходном UI необязательна для повторной сборки:
@@ -53,7 +53,7 @@ Rust-рецепт использует offline-сборку после `cargo fe
 .\Windows_x64\build.cmd
 ```
 
-Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.34-Windows-x64-portable.zip`.
+Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.35-Windows-x64-portable.zip`.
 Готовому приложению SDK, Python и отдельно установленная .NET не нужны.
 Не удаляйте `Resources` рядом с EXE. Для USB ADB может понадобиться драйвер ZTE.
 EXE не подписан сертификатом. Версии NuGet закреплены lock-файлами.
@@ -66,7 +66,7 @@ Windows ADB/OpenSSH загружаются из закреплённого ар�
 Синхронизация обновляет хэши C# и ресурсов, не использует частный проект.
 
 На Mac для кросс-сборки выполните `pwsh -File Windows_x64/build.ps1`.
-Запуск EXE в Windows проверяется отдельно. [Проверки 1.34](RELEASE-1.34.md) · [Запуск 1.33 в Windows](RELEASE-1.33.md) · [Тесты Windows](../Windows_x64/README.md).
+Для 1.35 на Mac собран пакет x64 и проверен интерфейс в Avalonia Headless с демонстрационными данными. Запуск EXE в Windows проверяется отдельно. [Проверки 1.34](RELEASE-1.34.md) · [Запуск 1.33 в Windows](RELEASE-1.33.md) · [Тесты Windows](../Windows_x64/README.md).
 
 ## Только агент / панель
 
@@ -124,7 +124,7 @@ python3 tools/audit_public.py
 
 ## Упаковка релиза
 
-После сборки обеих платформ:
+Ниже приведён пример упаковки версии 1.34. Для локальной установки и проверки мастера 1.35 достаточно собрать приложения по инструкции выше.
 
 ```sh
 python3 tools/package_release.py --apps-and-agent --output-dir release/1.34 --previous-release v1.33 --build-source-commit "$(git rev-parse HEAD)"

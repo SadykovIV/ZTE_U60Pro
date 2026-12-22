@@ -48,6 +48,111 @@ private func snapshot() -> ConnectionOverviewSnapshot {
             if FileManager.default.fileExists(atPath: isolatedStorage.path) { try FileManager.default.removeItem(at: isolatedStorage) }
             return AppModel()
         }
+        try test("Setup wizard builds all eight component selections for each route") {
+            for mode in [SetupPlan.Route.newModem, .resume, .connected] {
+                for mask in 0..<8 {
+                    var plan = SetupPlan()
+                    plan.begin(mode)
+                    try check(plan.full == (mode == .newModem), "Unsafe defaults")
+                    let enabled = SetupPlan.Component.options.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+                    plan.select(Set(enabled + [.access]))
+                    let expected: [SetupPlan.Component] = (mode == .connected ? [] : [.access]) + enabled
+                    try check(plan.tasks == expected && plan.canReview == !expected.isEmpty, "Wrong dependency order")
+                    plan.review()
+                    plan.start()
+                    plan.select([])
+                    for item in expected {
+                        try check(plan.current == item && plan.running, "Skipped or changed pending task")
+                        plan.confirm(item)
+                    }
+                    try check(plan.succeeded == !expected.isEmpty && !plan.running, "Wrong final state")
+                }
+            }
+        }
+        try test("Setup stops on failure, never replays finished steps and preserves review choices") {
+            var plan = SetupPlan()
+            plan.begin(.newModem)
+            plan.review(); plan.back()
+            try check(plan.step == .components && plan.full, "Back lost selection")
+            plan.review(); plan.start(); plan.confirm(.vpn)
+            try check(plan.completed.isEmpty, "Out-of-order completion")
+            plan.back(); plan.confirm(.access); plan.stop("network")
+            plan.confirm(.vpn); plan.start()
+            try check(plan.failure == "network" && plan.current == .vpn && plan.completed == [.access] && !plan.succeeded, "Failure was ignored")
+            plan.back()
+            try check(plan.step == .connection && plan.completed.isEmpty, "New plan reused a result")
+        }
+        func detected(_ ssh: ConnectionChannelState, usb: ConnectionChannelState = .unavailable,
+                      web: ConnectionChannelState = .unavailable, configured: Bool = false, listening: Bool = false) throws -> ChannelSelection {
+            func probe(_ mode: ConnectionMode, _ state: ConnectionChannelState) -> ConnectionRouter.Probe {
+                { _ in
+                    guard state == .available else { throw ConnectionProbeFailure(state: state, message: "fixture") }
+                    return selection(mode).session!
+                }
+            }
+            return try ConnectionRouter(probes: [.ssh: probe(.ssh, ssh), .adb: probe(.adb, usb), .web: probe(.web, web)])
+                .setupSelection(sshConfigured: configured, sshResponds: { listening })
+        }
+        try test("Single Connect opens a verified SSH session and skips installation") {
+            let m = try model()
+            m.acceptSetupSelection(try detected(.available, usb: .ambiguous))
+            try check(m.connected && m.setup.step == .connection && m.operationTask == nil, "Existing session entered the installer")
+        }
+        try test("No fallback after trust errors, missing keys at a live server, unknown web, or ambiguous USB") {
+            for result in try [detected(.trustRejected, web: .authenticationRequired), detected(.identityMismatch, usb: .available),
+                               detected(.authenticationRequired, web: .authenticationRequired, configured: true),
+                               detected(.authenticationRequired, web: .authenticationRequired, listening: true),
+                               detected(.unavailable, usb: .ambiguous, web: .authenticationRequired),
+                               detected(.unavailable, web: .unsupported), detected(.unavailable)] {
+                let m = try model()
+                m.channelStatuses = [.init(mode: .web, state: .authenticationRequired, message: "stale")]
+                m.acceptSetupSelection(result)
+                try check(!m.connected && m.setup.step == .connection && m.operationTask == nil &&
+                          !m.connectionReason.isEmpty && m.wizardBlock == nil, "Unsafe fallback or retry disabled")
+                m.acceptSetupSelection(try detected(.unavailable, usb: .available))
+                try check(m.setup.step == .components && m.setupUSBReady, "Verified USB did not open the wizard")
+            }
+        }
+        try test("Recovery can reconnect via SSH but cannot enter a fresh setup") {
+            let m = try model()
+            m.adbTogglePending = true
+            try check(m.wizardBlock == nil, "Reconnect was disabled")
+            m.acceptSetupSelection(try detected(.unavailable, web: .authenticationRequired))
+            try check(m.setup.step == .connection && !m.preparationError.isEmpty, "Recovery routed to setup")
+        }
+        try test("First setup validates the address, both password roles and cancellation without writes") {
+            let m = try model()
+            m.host = "192.168.0.300"; m.beginSetup()
+            try check(m.setup.step == .connection && m.wizardBlock != nil, "Invalid address passed")
+            m.host = "192.168.0.1"; m.acceptSetupSelection(try detected(.authenticationRequired, web: .authenticationRequired))
+            try check(m.setupFoundModem && m.setup.step == .components && m.setup.full, "Recognized stock Web did not enter setup")
+            m.setup.select([]); m.setup.review()
+            try check(m.setup.tasks == [.access] && m.wizardInputError != nil, "No-password installation")
+            m.agentPassword = "synthetic"
+            try check(m.wizardInputError != nil, "Missing web password ignored")
+            m.channelStatuses = [.init(mode: .adb, state: .available, message: "fixture")]
+            try check(m.wizardInputError == nil, "Verified USB access still needed Web")
+            m.webPassword = "synthetic"; m.leaveSetup(); m.leaveSetup()
+            try check(m.agentPassword.isEmpty && m.webPassword.isEmpty && m.operationTask == nil, "Secret or operation leaked")
+        }
+        try test("Existing SSH never requests base replacement and a changed session invalidates review") {
+            let m = try model()
+            m.acceptChannelSelection(selection(.ssh))
+            m.beginSetup()
+            try check(!m.setup.requiresAccess && !m.setup.canReview, "Connected route reset the base")
+            m.setup.select([.vpn]); m.setup.review()
+            try check(m.wizardInputError == nil && m.setup.tasks == [.vpn], "Unrelated credentials needed")
+            m.acceptChannelSelection(selection(.ssh))
+            m.startSetup()
+            try check(m.wizardInputError != nil && m.operationTask == nil && m.setup.step == .review, "Replayed on another session")
+        }
+        try test("Recovery routes are explicit and a known SSH endpoint cannot start new setup") {
+            let m = try model()
+            m.acceptSetupSelection(try detected(.available))
+            try check(m.setup.step == .connection, "A prepared device entered the clean route")
+            m.setupPending = true; m.beginSetup()
+            try check(m.setup.route == .resume && m.setup.tasks == [.access] && m.operationTask == nil, "Implicit resume")
+        }
         try test("Fresh application explicitly disconnected with management disabled") {
             let m = try model()
             try check(!m.connected && m.connectionLabel == "Нет подключения" && !m.canManage && !m.canCollectDiagnostics, "Fresh connection state is misleading")

@@ -94,10 +94,16 @@ import SwiftUI
             model.vpnInspection = .init(status: vpn, missingCapabilities: [], ssclashInstalled: false, helperReady: true, cable: .main, usesCableController: true)
             let screens: [(String, AnyView)] = [
                 ("preparation", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
-                ("connection-methods", AnyView(ContentView(model: model, verifiedCatalog: catalog, connectionMethodsExpanded: true))),
+                ("setup-start", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-options", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-custom", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-review", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-result", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-connected", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("connection-methods", AnyView(ContentView(model: model, verifiedCatalog: catalog, connectionMethodsExpanded: true, advancedSetup: true))),
                 ("connection-methods-detail", AnyView(ZStack { StudioStyle.canvas; VStack(alignment: .leading, spacing: 18) { Text(L10n.text("Доступные способы подключения")).font(.title2); StudioCard { ContentView(model: model, verifiedCatalog: catalog).connectionMethodsContents }; Spacer() }.padding(36) })),
                 ("diagnostics", AnyView(ContentView(model: model, verifiedCatalog: catalog, preparationSection: .diagnostics))),
-                ("preparation-credentials", AnyView(ContentView(model: model, verifiedCatalog: catalog, preparationCredentialsExpanded: true))),
+                ("preparation-credentials", AnyView(ContentView(model: model, verifiedCatalog: catalog, preparationCredentialsExpanded: true, advancedSetup: true))),
                 ("journal", AnyView(ContentView(model: model, verifiedCatalog: catalog, page: .administration, administrationSection: .activity))),
                 ("administration", AnyView(ContentView(model: model, verifiedCatalog: catalog, page: .administration))),
                 ("capabilities-results", AnyView(ContentView(model: model, verifiedCatalog: catalog, page: .modem, modemSection: .capabilities))),
@@ -128,7 +134,7 @@ import SwiftUI
             for (screen, rootView) in screens where filter == nil || screen.hasPrefix(filter!) {
                 model.busy = screen == "esim-progress"
                 model.esimOperationActive = model.busy
-                let previewSSH = ["capabilities-results", "esim-mixed", "vpn", "ttl"].contains(screen)
+                let previewSSH = ["capabilities-results", "esim-mixed", "vpn", "ttl", "setup-connected", "setup-result"].contains(screen)
                 if previewSSH {
                     let plan = try ResearchSpecification.load(model.resources).forCapabilities()
                     let rows = plan.features.enumerated().map { index, feature in
@@ -190,6 +196,27 @@ import SwiftUI
                         computer: .init(code: screen == "agent-esim" ? "refused" : "200", isHTML: screen != "agent-esim"))
                 }
                 let size = screen == "vpn-detail" ? NSSize(width: 1280, height: 2000) : size
+                model.setup = SetupPlan()
+                if screen.hasPrefix("setup-") {
+                    model.host = "192.168.0.1"
+                    if ["setup-options", "setup-custom", "setup-review", "setup-result"].contains(screen) {
+                        model.setupHost = model.connection.host
+                        if !previewSSH { model.status = L10n.text("Модем найден.", "Modem found.") }
+                        model.setup.begin(.newModem)
+                    }
+                    if screen == "setup-custom" { model.setup.select([.vpn]) }
+                    if screen == "setup-review" {
+                        model.setup.review()
+                        model.webPassword = "synthetic"
+                        model.agentPassword = "synthetic"
+                    }
+                    if screen == "setup-result" {
+                        model.setup.review()
+                        model.setup.start()
+                        model.setupSession = model.channelSession
+                        for task in model.setup.tasks { model.setup.confirm(task) }
+                    }
+                }
                 let currentView = rootView
                 let host = NSHostingView(rootView: currentView.frame(width: size.width, height: size.height))
                 host.frame = NSRect(origin: .zero, size: size)
@@ -218,6 +245,11 @@ import SwiftUI
                 paths.append(name)
                 window.orderOut(nil)
                 window.close()
+                if screen.hasPrefix("setup-") {
+                    model.host = "192.0.2.1"
+                    model.clearPreparationCredentials()
+                    model.setup = SetupPlan()
+                }
                 if previewSSH {
                     model.connected = false
                     model.accessReady = false

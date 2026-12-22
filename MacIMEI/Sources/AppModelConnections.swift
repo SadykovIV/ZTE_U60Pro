@@ -334,8 +334,8 @@ import AppKit
         }
     }
 
-    func connectPreferredChannel(resolve: (@Sendable () throws -> ChannelSelection)? = nil) {
-        guard !busy, !terminalActive else { return }
+    func connectPreferredChannel(forSetup: Bool = false, onFinish: (@MainActor (Bool) -> Void)? = nil, resolve: (@Sendable () throws -> ChannelSelection)? = nil) {
+        guard !busy, !terminalActive else { onFinish?(false); return }
         refreshBackups(); refreshSystemBackups()
         let config = connection, root = storage, assets = resources, mode = ConnectionMode.ssh
         let expected = connectedIdentity ?? modemInformation?.identity
@@ -343,10 +343,10 @@ import AppKit
         let expectedWeb = connectedWebIdentity ?? channelSummary?.webIdentity
         let expectedIMEI = connectedIMEI ?? channelSummary?.primaryIMEI
         do { try secureDirectory(storage); try saveJSON(config, storage.appendingPathComponent("connection.json")) }
-        catch { append("Не удалось сохранить подключение: " + error.localizedDescription); return }
+        catch { append("Не удалось сохранить подключение: " + error.localizedDescription); onFinish?(false); return }
         markConnectionUnavailable(""); preparationError = ""
         busy = true; progress = 0
-        append("Подключаюсь к модему по SSH…")
+        append(forSetup ? L10n.text("Проверяю подключение к модему…", "Checking the modem connection…") : "Подключаюсь к модему по SSH…")
         operationTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -354,23 +354,28 @@ import AppKit
                     if let resolve { return try resolve() }
                     let engine = try ModemEngine(root: root, resources: assets, connection: config) { _, _ in }
                     return try engine.locked {
-                        let selection = try ConnectionRouter(engine: engine, expectedIdentity: expected, expectedWebIdentity: expectedWeb, expectedIMEI: expectedIMEI, expectedCID: expectedCID).connect(mode: mode)
+                        let router = try ConnectionRouter(engine: engine, expectedIdentity: expected, expectedWebIdentity: expectedWeb, expectedIMEI: expectedIMEI, expectedCID: expectedCID)
+                        let selection = try forSetup
+                            ? router.setupSelection(sshConfigured: (try? config.validate()) != nil, sshResponds: { ConnectionRouter.sshResponds(config) })
+                            : router.connect(mode: mode)
                         if selection.actualMode == .ssh { try? engine.reconcileADBPendingIfNeeded() }
                         return selection
                     }
                 }.value
-                acceptChannelSelection(result)
-                append(result.reason, progress: result.actualMode == nil ? 0 : 0.2)
-                // Component status is read only by the corresponding explicit
-                // action. A verified SSH connection needs no agent, VPN or ADB.
+                if forSetup {
+                    busy = false
+                    acceptSetupSelection(result)
+                } else { acceptChannelSelection(result) }
                 if connected { append(connectionLabel, progress: 1) }
-                else { append(result.reason) }
+                else if !result.reason.isEmpty { append(result.reason, progress: 0) }
+                else { append(L10n.text("Модем найден.", "Modem found."), progress: 1) }
             } catch {
                 markConnectionUnavailable(error.localizedDescription)
                 append("Подключение: " + error.localizedDescription)
             }
             busy = false; refreshBackups(); refreshDeviceBackups(); refreshSystemBackups(); refreshActivity(); operationTask = nil
             startConnectionMonitor()
+            onFinish?(connected)
         }
     }
 
@@ -565,8 +570,10 @@ import AppKit
         }
     }
 
-    func preparePreferredSSH() {
-        guard canPrepareModem else { return }
+    func preparePreferredSSH() { prepareAccess(onFinish: nil) }
+
+    func prepareAccess(onFinish: (@MainActor (Bool) -> Void)?) {
+        guard canPrepareModem else { onFinish?(false); return }
         preparationError = ""
         let config = connection, root = storage, assets = resources
         let webSecret = webPassword, agentSecret = agentPassword, suffix = backupSuffix, expected = connectedIdentity
@@ -599,7 +606,7 @@ import AppKit
                 preparationError = error.localizedDescription; append("Подготовка: " + error.localizedDescription)
             }
             busy = false; refreshBackups(); refreshActivity(); operationTask = nil
-            if prepared { connectPreferredChannel() }
+            if prepared { connectPreferredChannel(onFinish: onFinish) } else { onFinish?(false) }
         }
     }
 }

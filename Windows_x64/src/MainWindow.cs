@@ -290,10 +290,11 @@ public sealed partial class MainWindow : Window
         _metricRows = null;
         _previewRows = null;
         _metricCount = null;
-        ClearSecrets(discardFields: true, preservePreparation: true);
+        ClearSecrets(discardFields: true, preservePreparation: _setup.Step == SetupPlan.Page.Connection || (_page == 0 && _sections[0] == 0));
         _actionButtons.Clear();
         _operationButtons.Clear();
         _preparationButton = null;
+        _setupNext = null; _setupHint = null; _setupIntro = null; _setupCapabilities = null;
         _firmwareAdaptationButton = null;
         _chooseCustomAgentButton = null; _installCustomAgentButton = null;
         _diagnosticAccessButton = null;
@@ -349,32 +350,29 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void BuildAdvancedSetup(StackPanel panel)
+    {
+        panel.Children.Add(Field("Пользователь SSH", "username", "root", readOnly: true));
+        panel.Children.Add(FileField("Приватный ключ SSH", "key_path", "Использовать локальный ключ"));
+        panel.Children.Add(FileField("Файл known_hosts", "known_hosts_path", "Использовать локальный known_hosts"));
+        panel.Children.Add(Muted("Совместимость определяется автоматически для каждого компонента. Если проверка не пройдена, откройте «Диагностика» и соберите данные для адаптации прошивки."));
+        BuildConnectionMethods(panel);
+        panel.Children.Add(Muted("Основные файлы агента и SSH заменяются автоматически. Перед заменой сохраняется копия; пользовательские настройки и дополнительные компоненты сохраняются."));
+        var preparation = new WrapPanel { Orientation = Orientation.Horizontal };
+        _preparationButton = ActionButton("Выполнить предварительную подготовку модема", async () =>
+            await ExecuteAsync(ModemOperation.PrepareSsh, ["host", "username", "web_password", "agent_password", "backup_key_suffix", "key_path", "known_hosts_path"]), false);
+        _preparationButton.IsEnabled = CanPrepare();
+        preparation.Children.Add(_preparationButton);
+        preparation.Children.Add(OperationInfoButton(OperationHelpContent.Preparation));
+        panel.Children.Add(preparation);
+    }
+
     private void BuildPreparation()
     {
         switch (_sections[0])
         {
             case 0:
-                AddCard("Подключение к модему", Localization.IsEnglish ? "Manage the modem over SSH. USB ADB is used only to prepare SSH access." : "Управление модемом выполняется по SSH. USB ADB используется только для подготовки доступа SSH.", panel =>
-                {
-                    panel.Children.Add(FieldPair(Field("Адрес модема", "host", "192.168.0.1"), Field("Пользователь SSH", "username", "root", readOnly: true)));
-                    panel.Children.Add(FileField("Приватный ключ SSH", "key_path", "Использовать локальный ключ"));
-                    panel.Children.Add(FileField("Файл known_hosts", "known_hosts_path", "Использовать локальный known_hosts"));
-                    panel.Children.Add(Muted("Совместимость определяется автоматически для каждого компонента. Если проверка не пройдена, откройте «Диагностика» и соберите данные для адаптации прошивки."));
-                    panel.Children.Add(Actions(("Подключиться", ModemOperation.Connect, ["host", "username", "key_path", "known_hosts_path"])));
-                    if (CurrentSsh)
-                        panel.Children.Add(ActionButton(Localization.IsEnglish ? "Modem capabilities" : "Возможности модема",
-                            () => NavigateAsync(7, 2), false));
-                    BuildConnectionMethods(panel);
-                    panel.Children.Add(Muted("Основные файлы агента и SSH заменяются автоматически. Перед заменой сохраняется копия; пользовательские настройки и дополнительные компоненты сохраняются."));
-                    var preparation = new WrapPanel { Orientation = Orientation.Horizontal };
-                    _preparationButton = ActionButton("Выполнить предварительную подготовку модема", async () =>
-                        await ExecuteAsync(ModemOperation.PrepareSsh, ["host", "username", "web_password", "agent_password", "backup_key_suffix", "key_path", "known_hosts_path"]), false);
-                    _preparationButton.IsEnabled = CanPrepare();
-                    preparation.Children.Add(_preparationButton);
-                    preparation.Children.Add(OperationInfoButton(OperationHelpContent.Preparation));
-                    panel.Children.Add(preparation);
-                });
-                AddSnapshotCard();
+                BuildSetupWizard();
                 break;
             case 1:
                 BuildDiagnostics();
@@ -1429,6 +1427,7 @@ public sealed partial class MainWindow : Window
                 previousText = value;
                 if (value.Length == 0) _preparationSecrets.Remove(key); else _preparationSecrets[key] = value;
                 if (key is "web_password" or "backup_key_suffix") InvalidateBackupKeyCheck();
+                UpdateSetupAvailability();
                 UpdateDiagnosticAvailability();
             };
         }
@@ -1756,6 +1755,8 @@ public sealed partial class MainWindow : Window
         _researchReport = null;
         _diagnosticConnectionInput = "";
         _diagnosticConnectionResult = "";
+        _setupAdbReady = false;
+        _setupProblem = null;
         if (_snapshot is { IsConnected: true } previous)
         {
             _invalidatedSession = previous.SessionId ?? Guid.Empty;
@@ -1767,6 +1768,7 @@ public sealed partial class MainWindow : Window
             if (_diagnosticAccessStatus != null) _diagnosticAccessStatus.Text = Localization.Translate("Состояние не проверено");
         }
         UpdateConnectionLabels();
+        UpdateSetupAvailability();
         UpdateDiagnosticAvailability();
     }
 
@@ -1780,28 +1782,32 @@ public sealed partial class MainWindow : Window
         await ExecuteAsync(operation, keys is null ? null : keys.ToDictionary(key => key, Get));
 
     private async Task ExecuteAsync(ModemOperation operation, IReadOnlyDictionary<string, string>? parameters)
+        => await ExecuteStepAsync(operation, parameters);
+
+    private async Task<bool> ExecuteStepAsync(ModemOperation operation, IReadOnlyDictionary<string,string>? parameters,
+        Action<OperationResult>? observed = null)
     {
-        if (_busy || (WindowsModemService.UsesSavedSsh(operation) && !RequireSelectedConnection())) return;
+        if (_busy || (WindowsModemService.UsesSavedSsh(operation) && !RequireSelectedConnection())) return false;
         if (OperationUnavailableReason(operation) is string reason)
         {
             SetStatus(reason, true);
-            return;
+            return false;
         }
         parameters = parameters is null ? new Dictionary<string,string>() : new Dictionary<string,string>(parameters);
         if (operation == ModemOperation.PrepareSsh && !(_snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH") && _snapshot?.ComponentCleanupPending != true && _lastResearchInput != ResearchInputKey())
         {
             await CollectPreparationResearchAsync();
-            if (_lastResearchInput != ResearchInputKey()) return;
+            if (_lastResearchInput != ResearchInputKey()) return false;
         }
         if (operation == ModemOperation.EnableDiagnosticAdb && (_snapshot?.IsConnected == true && _snapshot.ConnectionMode == "SSH"))
         {
             SetStatus(Localization.IsEnglish ? "Use the verified SSH ADB control." : "Используйте проверенное управление ADB по SSH.", true);
-            return;
+            return false;
         }
         if (operation == ModemOperation.EnableDiagnosticAdb && (_terminal?.IsConnected == true || _terminalOpening))
         {
             SetStatus("Перед включением ADB отключите интерактивный терминал.", true);
-            return;
+            return false;
         }
         var refreshSnapshot = operation != ModemOperation.DiscoverConnections;
         SetBusy(true);
@@ -1836,6 +1842,7 @@ public sealed partial class MainWindow : Window
             preparationTimer.Stop();
             ClearSecrets(preservePreparation: true);
             SetStatus(result.Message, !result.Success);
+            if (result.Success) observed?.Invoke(result);
             RecordDiagnosticResult(operation, result, parameters);
             if (result.Values is { } values)
             {
@@ -1852,9 +1859,10 @@ public sealed partial class MainWindow : Window
                 if (_page == 5) await RefreshApplicationsAsync();
                 if (_page == 6 && _sections[6] == 2) await RefreshLogsAsync();
             }
+            return result.Success;
         }
-        catch (OperationCanceledException) { AdoptPreparedConnection(operation, parameters); await ReloadFailedOperationSnapshotAsync(refreshSnapshot); SetStatus("Операция отменена.", true); }
-        catch (Exception error) { AdoptPreparedConnection(operation, parameters); await ReloadFailedOperationSnapshotAsync(refreshSnapshot); SetStatus(error.Message, true); await ShowMessageAsync("Ошибка", error.Message); }
+        catch (OperationCanceledException) { AdoptPreparedConnection(operation, parameters); await ReloadFailedOperationSnapshotAsync(refreshSnapshot); SetStatus("Операция отменена.", true); return false; }
+        catch (Exception error) { AdoptPreparedConnection(operation, parameters); await ReloadFailedOperationSnapshotAsync(refreshSnapshot); SetStatus(error.Message, true); await ShowMessageAsync("Ошибка", error.Message); return false; }
         finally { preparationActive = false; preparationTimer.Stop(); ClearSecrets(preservePreparation: true); SetBusy(false); }
     }
 
@@ -1959,7 +1967,9 @@ public sealed partial class MainWindow : Window
         _connection.Foreground = _snapshot?.IsConnected == true ? Accent : Warn;
         _sidebarConnection.Text = _snapshot?.IsConnected == true
             ? _snapshot.IsRoot == false ? "● SSH без прав root" : "● Подключено · " + (_snapshot.ConnectionMode ?? "модем")
-            : "○ Нет подключения";
+            : _setup.Mode == SetupPlan.Route.NewModem && _setupHost == Get("host") &&
+                _setup.Step is SetupPlan.Page.Components or SetupPlan.Page.Review
+                ? SetupText("○ Модем найден", "○ Modem found") : "○ Нет подключения";
         _sidebarConnection.Foreground = _snapshot?.IsConnected == true ? Accent : Warn;
         _connection.Text = Localization.Translate(_connection.Text ?? "");
         _sidebarConnection.Text = Localization.Translate(_sidebarConnection.Text ?? "");
@@ -2016,6 +2026,7 @@ public sealed partial class MainWindow : Window
         if (_capabilityButton is not null) _capabilityButton.IsEnabled = CanCheckCapabilities;
         if (_preparationButton is not null)
             _preparationButton.IsEnabled = CanPrepare();
+        UpdateSetupAvailability();
         if (!busy && _page == 5 && _sections[5] == 2 && !_terminalAutoAttempted)
             _ = LoadPageDataAsync();
         UpdateDiagnosticAvailability();

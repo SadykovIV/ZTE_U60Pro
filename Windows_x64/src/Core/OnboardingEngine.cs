@@ -886,7 +886,7 @@ public sealed partial class OnboardingEngine
         return null;
     }
 
-    private async Task<DeviceIdentity> ReadAdbIdentityAsync(string serial,
+    internal async Task<DeviceIdentity> ReadAdbIdentityAsync(string serial,
         WebIdentity? web, CancellationToken ct)
     {
         if (web is null || _genericAccess) await VerifySingleUsbAsync(serial, ct).ConfigureAwait(false);

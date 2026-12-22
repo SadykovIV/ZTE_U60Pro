@@ -4,17 +4,17 @@
 
 Manage your **ZTE U60 Pro (MU5250)** from macOS, Windows or a browser. Check your firmware, set up a separate network with VPN, configure IPv4 TTL, view eSIM profiles and back up your modem.
 
-**[Stable 1.33](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.33)** · [1.34 source](docs/BUILD.md) · [What’s new in 1.34](docs/RELEASE-1.34.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
+**[Stable 1.33](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.33)** · [1.35 source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
 
-**New in 1.34** · Open **Network → VPN** in the dashboard to choose a preset and route USB traffic through the guest VPN network. Your main Wi-Fi keeps its normal connection.
+**Setup wizard in 1.35** · Click **Connect**. If SSH is ready, you can manage the modem immediately. On first setup, choose a full or custom installation and review the list before clicking **Install**.
 
-![VPN preset and USB network selection](docs/images/1.34/web-vpn-en.png)
+[Setup guide with screenshots](docs/SETUP.md) · [Illustrated PDF in Russian](docs/setup/Setup-1.35-ru.pdf)
 
-*Dashboard 2.14.0 and controller 1.10.0 with demo data.*
+![Connect in ZTE U60Pro Manager 1.35 on macOS](docs/images/1.35/macos-setup-start-en.png)
 
 ## Downloads
 
-Choose the ZIP for your computer. It includes the agent, dashboard and VPN components. Presets and USB switching together require [a 1.34 build from source](docs/BUILD.md).
+Choose the ZIP for your computer. It includes the agent, dashboard and VPN components. The wizard is available in [1.35 builds from source](docs/BUILD.md). The downloads below are for stable 1.33 with the earlier setup screen.
 
 | Platform | Stable 1.33 |
 | --- | --- |
@@ -28,11 +28,15 @@ Verify the SHA-256 checksum first. The macOS app is ad hoc signed without Apple 
 ## Quick start
 
 1. Extract the ZIP and open **ZTE U60Pro Manager**. On Windows, keep the `Resources` directory next to the EXE.
-2. Join the router's local network. In **Modem preparation**, use an existing SSH connection. For first-time setup, attach USB and follow the [access setup guide](docs/ADB-PREPARATION.md). Setup requires root USB ADB. Enabling USB debug through the stock web interface requires its password.
+2. Join the modem’s main Wi-Fi. For first setup, connect a USB data cable as well. In **1.35**, click **Connect** and follow the [setup wizard](docs/SETUP.md). In **1.33**, use your existing SSH connection or follow the [access setup guide](docs/ADB-PREPARATION.md).
 3. Open **About modem → Capabilities → Check capabilities**. Expand a row to see limitations. Back up the modem before changing settings.
 4. For browser access, update **the agent and dashboard together**. Set your own password. Open the dashboard at `http://192.168.0.1:8080` by default, then choose **System → Capabilities**. Keep the dashboard and API (port 9090) on a trusted local network.
 
-### Use VPN over USB in 1.34
+### Use VPN over USB in 1.34 and 1.35
+
+![VPN preset and USB network selection](docs/images/1.34/web-vpn-en.png)
+
+*Dashboard 2.14.0 and controller 1.10.0 with demo data.*
 
 1. In Manager, update the **agent and dashboard** to 2.14.0. Then open **VPN** and install or update the VPN components. Confirm that the controller reports **1.10.0**.
 2. Join the modem’s **main Wi-Fi**. In the dashboard open **Network → VPN**, apply a [preset](docs/VPN-PRESETS.md) and wait for the connection.
@@ -64,7 +68,7 @@ The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check
 - **VPN and USB.** VPN needs the guest Wi-Fi interfaces. Disable Mesh and conflicting proxies. VPN and TTL require software packet processing. Presets use Mihomo. IKEv2 routes private networks and DNS through the VPN. Public IPv4 uses LTE.
 - **Backups.** Modem changes can cause data loss or damage. Windows supports eMMC image creation and verification. Restoring an image requires macOS and a separate recovery environment, which is not included. Live snapshots are non-atomic and exclude RPMB and OTP.
 
-**Verification** · [Manager 1.34 on CN B31](docs/RELEASE-1.34.md) · [1.33 on Windows 11 ARM](docs/RELEASE-1.33.md). Check diagnostic archives for personal data before sharing.
+**Verification** · [Connect in 1.35 on B31](docs/SETUP.md#verification-in-135) · [Manager 1.34 on CN B31](docs/RELEASE-1.34.md) · [1.33 on Windows 11 ARM](docs/RELEASE-1.33.md). Check diagnostic archives for personal data before sharing.
 
 ## Screenshots
 
