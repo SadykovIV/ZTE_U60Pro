@@ -1,19 +1,19 @@
 # Скриншоты интерфейса
 
-## Manager 1.35 · мастер установки
+## Manager 1.35.1 · мастер установки
 
-[Инструкция](../SETUP.ru.md) · [English instructions](../SETUP.md) · [PDF](../setup/Setup-1.35-ru.pdf)
+[Инструкция](../SETUP.ru.md) · [English instructions](../SETUP.md) · [PDF](../setup/Setup-1.35.1-ru.pdf)
 
-В интерфейсах SwiftUI и Avalonia использованы демонстрационные данные. Экраны Windows получены в Avalonia Headless на Mac.
+В интерфейсах SwiftUI и Avalonia использованы демонстрационные данные. Экраны мастера для Windows получены в Avalonia Headless на Windows 11 ARM с эмуляцией x64.
 
 | Экран / Screen | macOS | Windows |
 | --- | --- | --- |
-| Подключение / Connect | [RU](1.35/macos-setup-start-ru.png) · [EN](1.35/macos-setup-start-en.png) | [RU](1.35/windows-setup-start-ru.png) · [EN](1.35/windows-setup-start-en.png) |
-| Полный комплект / Full | [RU](1.35/macos-setup-options-ru.png) · [EN](1.35/macos-setup-options-en.png) | [RU](1.35/windows-setup-options-ru.png) · [EN](1.35/windows-setup-options-en.png) |
-| Выборочная / Custom | [RU](1.35/macos-setup-custom-ru.png) · [EN](1.35/macos-setup-custom-en.png) | [RU](1.35/windows-setup-custom-ru.png) · [EN](1.35/windows-setup-custom-en.png) |
-| Проверка / Review | [RU](1.35/macos-setup-review-ru.png) · [EN](1.35/macos-setup-review-en.png) | [RU](1.35/windows-setup-review-ru.png) · [EN](1.35/windows-setup-review-en.png) |
-| Результат / Result | [RU](1.35/macos-setup-result-ru.png) · [EN](1.35/macos-setup-result-en.png) | [RU](1.35/windows-setup-result-ru.png) · [EN](1.35/windows-setup-result-en.png) |
-| Подключено / Connected | [RU](1.35/macos-setup-connected-ru.png) · [EN](1.35/macos-setup-connected-en.png) | [RU](1.35/windows-setup-connected-ru.png) · [EN](1.35/windows-setup-connected-en.png) |
+| Подключение / Connect | [RU](1.35.1/macos-setup-start-ru.png) · [EN](1.35.1/macos-setup-start-en.png) | [RU](1.35.1/windows-setup-start-ru.png) · [EN](1.35.1/windows-setup-start-en.png) |
+| Полный комплект / Full | [RU](1.35.1/macos-setup-options-ru.png) · [EN](1.35.1/macos-setup-options-en.png) | [RU](1.35.1/windows-setup-options-ru.png) · [EN](1.35.1/windows-setup-options-en.png) |
+| Выборочная / Custom | [RU](1.35.1/macos-setup-custom-ru.png) · [EN](1.35.1/macos-setup-custom-en.png) | [RU](1.35.1/windows-setup-custom-ru.png) · [EN](1.35.1/windows-setup-custom-en.png) |
+| Проверка / Review | [RU](1.35.1/macos-setup-review-ru.png) · [EN](1.35.1/macos-setup-review-en.png) | [RU](1.35.1/windows-setup-review-ru.png) · [EN](1.35.1/windows-setup-review-en.png) |
+| Результат / Result | [RU](1.35.1/macos-setup-result-ru.png) · [EN](1.35.1/macos-setup-result-en.png) | [RU](1.35.1/windows-setup-result-ru.png) · [EN](1.35.1/windows-setup-result-en.png) |
+| Подключено / Connected | [RU](1.35.1/macos-setup-connected-ru.png) · [EN](1.35.1/macos-setup-connected-en.png) | [RU](1.35.1/windows-setup-connected-ru.png) · [EN](1.35.1/windows-setup-connected-en.png) |
 
 ## Manager 1.34 · Agent 2.14.0
 

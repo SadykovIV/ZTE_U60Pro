@@ -48,7 +48,7 @@ struct ModemCapabilities: Sendable {
         let bound = FirmwareResearchCollector.bindingStrength(report.binding) == "full"
         let profile = FirmwareIdentityAdapter.match(plan, results: report.probes)
         let features = CapabilityPolicy.assess(plan, results: report.probes, profile: profile,
-                                                         bindingComplete: bound, issuesOnly: true)
+                                                         bindingComplete: bound, issuesOnly: true, interactive: true)
         return Self(checkedAt: Date(), profile: profile, bindingComplete: bound,
                     partial: report.outcome != "complete", features: features)
     }
@@ -68,7 +68,13 @@ struct ModemCapabilities: Sendable {
             let report = collector.collect(context: [:]) { _, fraction in progress(fraction) }
             if cancellation.cancelled { throw CancellationError() }
             try shell.verify()
-            return try assess(report, plan: plan, proof: proof)
+            let snapshot = try assess(report, plan: plan, proof: proof)
+            guard snapshot.features.contains(where: { $0.id == "full-restore" && $0.state == "needs_check" }) else { return snapshot }
+            if cancellation.cancelled { throw CancellationError() }
+            let check = try RestoreReadiness.inspect(session: shell, root: root)
+            if cancellation.cancelled { throw CancellationError() }
+            try shell.verify()
+            return snapshot.resolvingRestore(check)
         }
     }
 }

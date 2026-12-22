@@ -214,6 +214,7 @@ public sealed partial class MainWindow
         if (_busy || _snapshot?.IsRoot == false || !RequireSelectedConnection()) return;
         if (request.Operation is "download" or "enable" or "delete" && (!_esimAuthorized || !_esimOperations.Contains(request.Operation) || request.Target != _esimSelectedTarget || _esimCardTarget != EsimTarget())) return;
         var binding = EsimTarget();
+        SetCardRead(null);
         _esimAuthorized = false; _esimCard = null; _esimCardChecked = true; _esimChecking = true;
         ClearEsimSecrets(); SetBusy(true);
         _esimStatus = "Проверка карты…";
@@ -232,6 +233,7 @@ public sealed partial class MainWindow
             if (request.Operation == "discover")
             {
                 if (result.Target is not null || result.Snapshot is not null || result.Targets is null || result.Complete is null) throw new EsimException();
+                SetCardRead(CardReadiness.FromDiscovery(result));
                 _esimTargets = result.Targets; _esimDiscoveryComplete = result.Complete == true;
                 var automatic = EsimTargets.Automatic(_esimTargets, _esimDiscoveryComplete);
                 _esimSelectedTarget = automatic?.Target; _esimSnapshot = automatic?.Snapshot; _esimCard = automatic?.Card;

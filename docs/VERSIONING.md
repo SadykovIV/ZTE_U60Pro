@@ -1,6 +1,6 @@
 # Release numbering
 
-Manager **1.35** uses macOS build **86**, Windows FileVersion **1.35.0.0**, Agent **2.14.0** and VPN controller **1.10.0**.
+Manager **1.35.1** uses macOS build **87**, Windows FileVersion **1.35.1.0**, Agent **2.14.0** and VPN controller **1.10.0**.
 
 Substantial changes advance the second number; small fixes add a patch number.
 macOS and Windows use the same public release version. Their internal build
@@ -14,4 +14,4 @@ separately. The historical local 1.28 hardware report remains a dated prior run.
 
 ## Нумерация выпусков
 
-В комплект **1.35** входят macOS build **86**, Windows **1.35.0.0**, агент **2.14.0** и контроллер VPN **1.10.0**.
+В комплект **1.35.1** входят macOS build **87**, Windows **1.35.1.0**, агент **2.14.0** и контроллер VPN **1.10.0**.

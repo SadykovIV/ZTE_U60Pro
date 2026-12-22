@@ -212,6 +212,41 @@ private final class FakeRunner: ResearchProcessRunning {
                                            outcome: "partial", authorization: "none", continuityVerified: true,
                                            binding: ["cid": cidHash, "boot": bootHash],
                                            probes: prerequisites.filter { row in plan.probes.contains { $0.id == row.id } }, application: [:])
+        // Interactive presentation is allowed to refine only the named,
+        // intentionally deferred rows. An offline report stays conservative.
+        let interactive = CapabilityPolicy.assess(plan, results: prerequisites, profile: "b31",
+                                                  issuesOnly: true, interactive: true)
+        let deferred = Set(interactive.filter { $0.state == "needs_check" }.map(\.id))
+        try check(deferred == ["full-restore", "physical-euicc", "native-esim"], "Three intentional deferrals")
+        let unboundRows = CapabilityPolicy.assess(plan, results: prerequisites, profile: "b31",
+                                              bindingComplete: false, interactive: true)
+        try check(unboundRows.allSatisfy { !["needs_check", "prerequisites_met"].contains($0.state) }, "No deferral on an unbound session")
+        let sample = ModemCapabilities(checkedAt: Date(), profile: "b31", bindingComplete: true, partial: false, features: interactive)
+        for (root, matching, state) in [(RestoreReadiness.Environment.live, true, "blocked"), (.live, false, "blocked"),
+                                        (.ram, true, "needs_check"), (.ram, false, "blocked"), (.unknown, true, "unknown")] {
+            let result = sample.resolvingRestore(RestoreReadiness(environment: root, matchingImage: matching))
+            try check(result.features.first { $0.id == "full-restore" }?.state == state, "A survey cannot approve a restore")
+        }
+        let ordinary = try JSONDecoder().decode(EsimDiscoveredTarget.self, from: Data(#"{"target":"removable-euicc-slot1","card":{"kind":"ordinary_sim","management":"unavailable","reason":"isdr_not_found","cleanup_confirmed":true},"operations":[],"network_selected":true}"#.utf8))
+        let euicc = try JSONDecoder().decode(EsimDiscoveredTarget.self, from: Data(#"{"target":"internal-euicc-slot2","card":{"kind":"euicc_confirmed","management":"available","reason":"eid_and_profiles_read","cleanup_confirmed":true},"snapshot":{"target":"internal-euicc-slot2","ok":true,"eid":"11111111111111111111111111111111","profiles":[]},"operations":["list","download"],"network_selected":false}"#.utf8))
+        let missingSlot = try JSONDecoder().decode(EsimDiscoveredTarget.self, from: Data(#"{"target":"removable-euicc-slot1","card":{"kind":"unknown","management":"unknown","reason":"not_present","cleanup_confirmed":true},"operations":[],"network_selected":null}"#.utf8))
+        let busySlot = try JSONDecoder().decode(EsimDiscoveredTarget.self, from: Data(#"{"target":"removable-euicc-slot1","card":{"kind":"unknown","management":"unknown","reason":"busy","cleanup_confirmed":true},"operations":[],"network_selected":null}"#.utf8))
+        var readOnly = euicc
+        readOnly.operations = ["list"]
+        for (cards, left, right) in [([euicc, ordinary], "blocked", "prerequisites_met"),
+                                    ([ordinary, readOnly], "blocked", "blocked"),
+                                    ([missingSlot, euicc], "blocked", "prerequisites_met"),
+                                    ([busySlot, euicc], "unknown", "prerequisites_met"),
+                                    ([ordinary, ordinary], "unknown", "unknown")] {
+            let result = sample.showingCards(CardReadiness(cards))
+            try check(result.features.first { $0.id == "physical-euicc" }?.state == left &&
+                      result.features.first { $0.id == "native-esim" }?.state == right, "Independent card evidence")
+            let encoded = try JSONEncoder().encode(result.features)
+            try check(!String(decoding: encoded, as: UTF8.self).contains("111111111111"), "Card identifiers reached capability rows")
+        }
+        let rejected = ModemCapabilities(checkedAt: Date(), profile: nil, bindingComplete: false, partial: true,
+                                         features: unboundRows).showingCards(CardReadiness([ordinary, euicc]))
+        try check(rejected.features.allSatisfy { $0.state != "prerequisites_met" }, "Card evidence cannot promote an untrusted survey")
         struct Scenario: Decodable {
             let name: String
             let probe, fact, value, failedProbe: String?

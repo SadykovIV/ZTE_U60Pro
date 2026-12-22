@@ -16,6 +16,52 @@ public sealed partial class MainWindow
     private bool CurrentSsh => _snapshot is { IsConnected: true, ConnectionMode: "SSH" } && SelectedConnectionMatches();
     private bool CanCheckCapabilities => CurrentSsh && !_busy && _capabilityCheck is null && !_terminalOpening && _terminal?.IsConnected != true;
 
+    private CardReadiness? _cardReadiness;
+    private Guid? _cardSession;
+    private CardReadiness? CurrentCardRead => _cardSession is not null && _snapshot?.SessionId == _cardSession ? _cardReadiness : null;
+
+    private void SetCardRead(CardReadiness? read)
+    {
+        _cardReadiness = read;
+        _cardSession = read == null ? null : _snapshot?.SessionId;
+    }
+
+    private bool CanReadCapabilityCards => CanCheckCapabilities && _snapshot is { IsRoot: true, SessionId: not null } &&
+        _capabilities is { BindingComplete: true } && _capabilities.Features.Any(CardReadiness.Applies);
+
+    private async Task CheckCardCapabilitiesAsync()
+    {
+        if (!CanReadCapabilityCards) return;
+        var active = _snapshot!;
+        ClearCardSelection();
+        SetCardRead(null);
+        _capabilityFilter = "all";
+        _capabilityMessage = "";
+        SetBusy(true);
+        SetStatus(SetupText("Проверяю SIM и eSIM…", "Checking SIM and eSIM…"));
+        RenderPage();
+        try
+        {
+            // Read only. Do not select a card or authorize any eSIM operation.
+            var result = await _service.RunEsimAsync(new Esim.EsimRequest { Operation = "discover" }, null, _lifetime.Token);
+            var latest = await _service.GetDeviceSnapshotAsync(_lifetime.Token);
+            if (!CurrentSsh || latest.SessionId != active.SessionId || _snapshot?.SessionId != active.SessionId ||
+                latest.Serial != active.Serial || latest.IpAddress != active.IpAddress ||
+                !latest.IsConnected || latest.ConnectionMode != "SSH" || !result.Ok)
+                throw new InvalidOperationException();
+            SetCardRead(CardReadiness.FromDiscovery(result));
+            SetStatus(SetupText("Проверка карт завершена.", "Card check complete."));
+        }
+        catch (Exception)
+        {
+            if (_snapshot?.SessionId == active.SessionId) SetCardRead(CardReadiness.Failure());
+            _capabilityMessage = SetupText("Чтение карт не завершено. Проверьте подключение и повторите попытку.", "Card read incomplete. Check your connection and retry.");
+            SetStatus(_capabilityMessage, true);
+            await ReloadFailedOperationSnapshotAsync(true);
+        }
+        finally { SetBusy(false); RenderPage(); }
+    }
+
     private void ResetCapabilities()
     {
         _capabilityCheck?.Cancel();
@@ -73,6 +119,7 @@ public sealed partial class MainWindow
     {
         "prerequisites_met" => Localization.IsEnglish ? "Prerequisites met" : "Условия выполнены",
         "blocked" => Localization.IsEnglish ? "Requirements unmet" : "Есть ограничения",
+        "needs_check" => SetupText("Нужна проверка", "Check separately"),
         "unknown" => Localization.IsEnglish ? "Insufficient data" : "Мало данных",
         _ => Localization.IsEnglish ? "All" : "Все"
     };
@@ -80,7 +127,7 @@ public sealed partial class MainWindow
     private void BuildCapabilities()
     {
         var english = Localization.IsEnglish;
-        var result = CurrentSsh ? _capabilities : null;
+        var result = CurrentSsh && _capabilities != null ? CardReadiness.Present(_capabilities, CurrentCardRead) : null;
         string description = !CurrentSsh
             ? (english ? "Connect over SSH. Unknown firmware can also be checked." : "Подключитесь по SSH. Проверка доступна и для неизвестной прошивки.")
             : result is null
@@ -113,8 +160,18 @@ public sealed partial class MainWindow
                 panel.Children.Add(Muted(english ? "Device or boot identity is incomplete. Results are limited." : "Не удалось подтвердить устройство или сеанс загрузки. Выводы ограничены."));
             else if (result.Partial)
                 panel.Children.Add(Muted(english ? "Some checks did not finish. Expand a row for details." : "Часть проверок не завершилась. Разверните строку, чтобы увидеть причину."));
+            if (_capabilities is { BindingComplete: true } && _capabilities.Features.Any(CardReadiness.Applies))
+            {
+                var sim = ActionButton(SetupText("Проверить SIM и eSIM", "Check SIM and eSIM"), CheckCardCapabilitiesAsync, CurrentCardRead == null);
+                sim.Name = "CheckCapabilityCards";
+                sim.IsEnabled = CanReadCapabilityCards;
+                panel.Children.Add(sim);
+                if (CurrentCardRead is { } cards)
+                    panel.Children.Add(ValueLine(SetupText("Карты проверены", "Cards checked"), cards.CheckedAt.ToLocalTime().ToString("T")));
+                panel.Children.Add(Muted(SetupText("Отдельная проверка временно запускает агент на модеме и читает обе карты. Активная SIM и профили не меняются.", "This separate check runs a temporary agent on the modem and reads both cards. The active SIM and profiles stay unchanged.")));
+            }
             var filters = new WrapPanel();
-            foreach (var filter in new[] { "all", "prerequisites_met", "blocked", "unknown" })
+            foreach (var filter in new[] { "all", "prerequisites_met", "blocked", "needs_check", "unknown" })
             {
                 var count = result.Features.Count(f => filter == "all" || f.State == filter);
                 var button = ActionButton($"{CapabilityLabel(filter)} · {count}", () =>
@@ -137,6 +194,8 @@ public sealed partial class MainWindow
             header.Children.Add(new TextBlock { Text = item.Title.Text(english), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Foreground });
             header.Children.Add(new TextBlock { Text = CapabilityLabel(item.State), FontSize = 12,
                 Foreground = item.State switch { "prerequisites_met" => Brushes.Aquamarine, "blocked" => Warn, _ => Secondary } });
+            if (item.Id is "physical-euicc" or "native-esim" && item.Reasons.Length > 0)
+                header.Children.Add(Muted(item.Reasons[0].Text(english)));
             var content = new StackPanel { Spacing = 9, Margin = new Thickness(12) };
             foreach (var reason in item.Reasons) content.Children.Add(Muted("• " + reason.Text(english)));
             content.Children.Add(Muted(item.Limitations.Text(english)));

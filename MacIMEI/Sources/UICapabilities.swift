@@ -5,6 +5,7 @@ extension ContentView {
         switch state {
         case "prerequisites_met": return L10n.text("Условия выполнены", "Prerequisites met")
         case "blocked": return L10n.text("Есть ограничения", "Requirements unmet")
+        case "needs_check": return L10n.text("Нужна проверка", "Check separately")
         case "unknown": return L10n.text("Мало данных", "Insufficient data")
         default: return L10n.text("Все", "All")
         }
@@ -35,7 +36,7 @@ extension ContentView {
                         }.buttonStyle(StudioButtonStyle(prominent: true))
                     }
                 }
-                if let result = model.capabilities {
+                if let result = model.visibleCapabilities {
                     HStack {
                         Text(result.profile.map { L10n.text("Профиль ", "Profile ") + $0.uppercased() }
                             ?? L10n.text("Профиль прошивки не определён", "Firmware profile unknown"))
@@ -48,6 +49,22 @@ extension ContentView {
                     } else if result.partial {
                         Text(L10n.text("Часть проверок не завершилась. Разверните строку, чтобы увидеть причину.",
                                        "Some checks did not finish. Expand a row for details.")).foregroundStyle(StudioStyle.warning)
+                    }
+                    if result.bindingComplete && model.capabilities?.features.contains(where: {
+                        ["physical-euicc", "native-esim"].contains($0.id) && $0.state == "needs_check"
+                    }) == true {
+                        HStack(spacing: 12) {
+                            Button(L10n.text("Проверить SIM и eSIM", "Check SIM and eSIM")) {
+                                capabilityFilter = "all"
+                                model.checkCardCapabilities()
+                            }.buttonStyle(StudioButtonStyle(prominent: model.cardReadiness == nil)).disabled(!model.canCheckCards)
+                            if let read = model.cardReadiness {
+                                Text(L10n.text("Карты проверены", "Cards checked"))
+                                Text(read.checkedAt, style: .time)
+                            }
+                        }
+                        Text(L10n.text("Отдельная проверка временно запускает агент на модеме и читает обе карты. Активная SIM и профили не меняются.", "This separate check runs a temporary agent on the modem and reads both cards. The active SIM and profiles stay unchanged."))
+                            .foregroundStyle(StudioStyle.secondary)
                     }
                     Text(L10n.text("Результаты относятся к моменту проверки. Перед изменениями программа заново проверит требования выбранной операции.",
                                    "Results describe the last check. Each operation verifies its own requirements again before making changes."))
@@ -68,9 +85,9 @@ extension ContentView {
                     Text(model.capabilityMessage).foregroundStyle(StudioStyle.warning).textSelection(.enabled)
                 }
             }
-            if let result = model.capabilities {
+            if let result = model.visibleCapabilities {
                 Picker(L10n.text("Результат", "Result"), selection: $capabilityFilter) {
-                    ForEach(["all", "prerequisites_met", "blocked", "unknown"], id: \.self) { state in
+                    ForEach(["all", "prerequisites_met", "blocked", "needs_check", "unknown"], id: \.self) { state in
                         let count = result.features.filter { state == "all" || $0.state == state }.count
                         Text(stateLabel(state) + " · \(count)").tag(state)
                     }
@@ -106,9 +123,14 @@ extension ContentView {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 12).textSelection(.enabled)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: met ? "checkmark.circle" : blocked ? "exclamationmark.triangle" : "questionmark.circle")
+                Image(systemName: met ? "checkmark.circle" : blocked ? "exclamationmark.triangle" : item.state == "needs_check" ? "magnifyingglass" : "questionmark.circle")
                     .foregroundStyle(color).frame(width: 16)
-                Text(item.title.text(L10n.language)).font(.system(size: 13, weight: .medium))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title.text(L10n.language)).font(.system(size: 13, weight: .medium))
+                    if ["full-restore", "physical-euicc", "native-esim"].contains(item.id), let first = item.evidence.first {
+                        Text(first.text(L10n.language)).font(.system(size: 12)).foregroundStyle(StudioStyle.secondary)
+                    }
+                }
                 Spacer()
                 Text(stateLabel(item.state)).foregroundStyle(color)
             }.fixedSize(horizontal: false, vertical: true)

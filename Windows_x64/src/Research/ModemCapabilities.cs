@@ -29,7 +29,7 @@ public sealed record ModemCapabilities(DateTimeOffset CheckedAt, string? Profile
             throw new InvalidDataException("Проверка прервана. Проверьте подключение и повторите.");
         var profile = FirmwareIdentityAdapter.Match(plan, measured);
         var bound = report.BindingStrength == "full";
-        var rows = CapabilityPolicy.Evaluate(plan, measured, profile, report.Outcome, bound);
+        var rows = CapabilityPolicy.Evaluate(plan, measured, profile, report.Outcome, bound, interactive: true);
         return new(report.CompletedAt, profile, bound, report.Outcome != "complete", rows);
     }
 }

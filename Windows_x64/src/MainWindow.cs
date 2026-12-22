@@ -1723,10 +1723,8 @@ public sealed partial class MainWindow : Window
         _connectionFields.Add(input);
     }
 
-    private void ClearDeviceSelection()
+    private void ClearCardSelection()
     {
-        ResetCapabilities();
-        _applications = [];
         _esimAuthorized = false;
         _esimTargets = [];
         _esimSelectedTarget = null;
@@ -1738,6 +1736,14 @@ public sealed partial class MainWindow : Window
         _esimCardTarget = null;
         _esimDiscoveryComplete = false;
         _esimStatus = "";
+    }
+
+    private void ClearDeviceSelection()
+    {
+        ResetCapabilities();
+        SetCardRead(null);
+        _applications = [];
+        ClearCardSelection();
         ClearEsimSecrets();
         _diagnosticAccessResult = "";
         _diagnosticAccessIdentity = "";

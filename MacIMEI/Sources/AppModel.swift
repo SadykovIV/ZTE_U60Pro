@@ -28,6 +28,7 @@ import AppKit
             if oldValue !== channelSession {
                 capabilityCheck?.cancel()
                 capabilities = nil
+                cardReadiness = nil
                 capabilityMessage = ""
             }
         }
@@ -94,6 +95,7 @@ import AppKit
     @Published var firmwareSupportExportURL: URL?
     @Published var firmwareSupportExportSummary = ""
     @Published var capabilities: ModemCapabilities?
+    @Published var cardReadiness: CardReadiness?
     @Published var capabilityMessage = ""
     @Published var capabilityCheck: ResearchCancellation?
     @Published var activityEvents: [ActivityEvent] = []

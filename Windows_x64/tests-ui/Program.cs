@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using ZteImeiStudio.Windows.Core;
 using ZteImeiStudio.Windows.Research;
+using ZteImeiStudio.Windows.Esim;
 Check(MainWindow.PublicVersion("1.25+commit", new Version(1,25,0,0)) == "1.25", "About uses public minor version without git metadata");
 Check(MainWindow.PublicVersion("1.25.1+commit", new Version(1,25,1,0)) == "1.25.1", "About preserves public patch version");
 Check(MainWindow.PublicVersion(null, new Version(1,24,22,0)) == "1.24.22", "About retains legacy assembly version fallback");
@@ -100,6 +101,36 @@ await session.Dispatch(()=> {
  foreach(var language in new[]{"ru","en"})
  {
   Localization.SetLanguage(language,persist:false);
+  var cardLabel = new ResearchText("Проверка SIM","SIM check");
+  var cardSurvey = new ModemCapabilities(DateTimeOffset.UtcNow, "b31", true, false, [
+      new("physical-euicc",cardLabel,"needs_check",[],cardLabel),new("native-esim",cardLabel,"needs_check",[],cardLabel)]);
+  EsimCardStatus Card(string kind,string management,string reason) =>
+      EsimCardStatus.Parse(System.Text.Json.JsonSerializer.SerializeToElement(new {kind,management,reason,cleanup_confirmed=true}),kind!="unknown");
+  var removable = new EsimDiscoveredTarget(EsimTargets.Removable,Card("ordinary_sim","unavailable","isdr_not_found"),null,true,[],null);
+  var embedded = new EsimDiscoveredTarget(EsimTargets.Internal,Card("euicc_confirmed","available","eid_and_profiles_read"),
+      new EsimSnapshot(true,new string('1',32),[],EsimTargets.Internal),false,["list","download"],null);
+  var response = new EsimResult(true,null,false,false,Targets:[embedded,removable],Complete:true);
+  var cardModem=new FakeModem{Snapshot=new(true,"SSH",ConnectionMode:"SSH",IsRoot:true,SessionId:Guid.NewGuid()),CardFixture=response};
+  var cardWindow=new MainWindow(cardModem,persistPreferences:false);cardWindow.Show();Pump();
+  Set(cardWindow,"_capabilities",cardSurvey);
+  NamedClick(cardWindow,"Navigation7");NamedClick(cardWindow,"Section7-2");
+  Check(cardModem.EsimCalls==0,language+" no implicit SIM access");
+  NamedClick(cardWindow,"CheckCapabilityCards");
+  var read=(CardReadiness?)Get(cardWindow,"_cardReadiness");
+  var shown=CardReadiness.Present(cardSurvey,read);
+  Check(cardModem.EsimCalls==1 && cardModem.Operations==0 && shown.Features[0].State=="blocked" &&
+      shown.Features[1].State=="prerequisites_met",language+" ordinary SIM and internal eUICC are evaluated independently");
+  Check(!(bool)Get(cardWindow,"_esimAuthorized")! && Get(cardWindow,"_esimSnapshot")==null &&
+      !System.Text.Json.JsonSerializer.Serialize(shown).Contains(new string('1',32)),language+" no EID or eSIM write grant from capabilities");
+  var restricted=CardReadiness.FromDiscovery(response with{Targets=[removable,embedded with {Operations=["list"]}]});
+  Check(restricted.Internal==CardReadiness.Finding.Restricted,language+" reading an eUICC alone does not permit downloads");
+  var partial=CardReadiness.FromDiscovery(response with {Targets=[removable with{Card=Card("unknown","unknown","busy")},embedded],Complete=false});
+  Check(partial.Removable==CardReadiness.Finding.Busy && partial.Internal==CardReadiness.Finding.Download,language+" an unavailable slot does not hide a verified card");
+  Check(CardReadiness.FromDiscovery(response with{Targets=[embedded,embedded]}).Internal==CardReadiness.Finding.Failed,language+" duplicate card evidence rejected");
+  NamedClick(cardWindow,"Navigation0");NamedClick(cardWindow,"Section0-0");
+  cardWindow.GetLogicalDescendants().OfType<TextBox>().Single(b=>b.Tag as string=="host").Text="192.0.2.104";Pump();
+  Check(Get(cardWindow,"_cardReadiness")==null,language+" changing the modem invalidates SIM evidence");
+  cardWindow.Close();Pump();
   var measurements = new FakeModem { Snapshot = new(true, "Fixture", ConnectionMode:"SSH", IsRoot:false, SessionId:Guid.NewGuid()) };
   var capabilityWindow = new MainWindow(measurements, persistPreferences:false);
   capabilityWindow.Show(); Pump();
@@ -679,8 +710,13 @@ internal sealed class FakeTerminal:ITerminalSession {
 internal sealed class FakeModem:IModemService {
  public bool WizardFixture; public ModemOperation? WizardFailure;
  public string WizardChannel = "web";
+ public EsimResult? CardFixture;
  public bool AllowFirmwarePolicy; public int EsimCalls,TerminalCalls;
- public Task<ZteImeiStudio.Windows.Esim.EsimResult> RunEsimAsync(ZteImeiStudio.Windows.Esim.EsimRequest request,IProgress<string>? progress,CancellationToken ct=default){EsimCalls++;throw new Exception("Unexpected eSIM");}
+ public Task<ZteImeiStudio.Windows.Esim.EsimResult> RunEsimAsync(ZteImeiStudio.Windows.Esim.EsimRequest request,IProgress<string>? progress,CancellationToken ct=default){
+  EsimCalls++;
+  if(request.Operation=="discover" && request.Target==null && CardFixture!=null) return Task.FromResult(CardFixture);
+  throw new Exception("Unexpected eSIM");
+ }
  public ConnectionSettingsSnapshot? PreparedSettings;public Action? OnPrepare;public ConnectionSettingsSnapshot Settings=new(); public ConnectionSettingsSnapshot GetConnectionSettings()=>Settings;
  public int Operations{get;private set;} public bool AllowPreparation,AllowDiagnostics,AllowBackupCheck,BackupCheckSuccess=true,AllowRefresh,ConnectSuccess,ThrowPrepare,PrepareSuccess;public DeviceSnapshot Snapshot=new(false,"Нет подключения");public List<string> Events=[];public List<OperationRequest> Requests=[];public IReadOnlyDictionary<string,string>? ResearchParameters;
  public Task<ModemCapabilities> CheckCapabilitiesAsync(IProgress<ResearchProgress>? progress,CancellationToken ct=default)

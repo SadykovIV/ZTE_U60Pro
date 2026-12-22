@@ -18,7 +18,7 @@ import Foundation
         if !esimError.isEmpty { return "Тип SIM-карты определить не удалось. Ошибка чтения не означает, что карта обычная." }
         return "Тип SIM-карты ещё не проверен. Нажмите «Проверить карту и профили»."
     }
-    func clearEsim() { esimTargets = []; esimSelectedTarget = nil; esimAllowedOperations = []; esimNetworkSelected = nil; esimDiscoveryComplete = false; esimSnapshot = nil; esimCard = nil; esimAuthorization = nil; esimSelectedICCID = nil; esimMessage = ""; esimError = "" }
+    func clearEsim() { cardReadiness = nil; esimTargets = []; esimSelectedTarget = nil; esimAllowedOperations = []; esimNetworkSelected = nil; esimDiscoveryComplete = false; esimSnapshot = nil; esimCard = nil; esimAuthorization = nil; esimSelectedICCID = nil; esimMessage = ""; esimError = "" }
     func selectEsimTarget(_ target: EsimTarget?) {
         guard !busy, let target, confirmedEsimTargets.contains(where: { $0.target == target }) else { return }
         esimSelectedTarget = target; esimSnapshot = nil; esimCard = nil; esimAuthorization = nil; esimSelectedICCID = nil; esimAllowedOperations = []; esimNetworkSelected = nil
@@ -26,6 +26,7 @@ import Foundation
     }
     func performEsim(_ operation: EsimOperation) {
         guard operation.mutates ? canPerformEsim(operation.name) : canReadEsim else { return }
+        cardReadiness = nil
         let discovering = operation.name == "discover"
         let target = discovering ? nil : esimSelectedTarget
         let before = operation.mutates ? esimSnapshot : nil, config = connection, session = channelSession, key = esimTargetKey
@@ -57,8 +58,9 @@ import Foundation
                     if let session { _ = try session.requireSSH() }
                     return result
                 }.value
-                guard self.esimTargetKey == key else { throw EsimFailure.targetChanged }
+                guard self.channelSession === session, self.esimTargetKey == key else { throw EsimFailure.targetChanged }
                 if discovering {
+                    self.cardReadiness = CardReadiness(result.targets ?? [])
                     self.esimTargets = result.targets ?? []; self.esimDiscoveryComplete = result.complete == true
                     let automatic = EsimValidation.automaticTarget(self.esimTargets, complete: self.esimDiscoveryComplete)
                     self.esimSelectedTarget = automatic?.target; self.esimSnapshot = automatic?.snapshot; self.esimCard = automatic?.card

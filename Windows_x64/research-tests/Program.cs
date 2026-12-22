@@ -64,6 +64,16 @@ ResearchProbeResult[] MeasuredResults(string id)
     return productionSpec.Probes.Select(p=>new ResearchProbeResult(p.Id,p.Title,p.Category,"","success",0,
         "","",0,DateTimeOffset.UnixEpoch,false,facts.GetValueOrDefault(p.Id)??[])).ToArray();
 }
+var deferred = MeasuredResults("b31").Select(p => p.Id == "esim-components" ? p with {
+    Facts = new Dictionary<string, string>(p.Facts) { ["physical_euicc_management"] = "not-assessed" }
+} : p).ToArray();
+var explicitChecks = CapabilityPolicy.Evaluate(plan, deferred, "b31", "complete", true, interactive:true);
+Check(explicitChecks.Where(x => x.State=="needs_check").Select(x => x.Id).ToHashSet().SetEquals(["native-esim","physical-euicc"]),
+      "Only the two SIM slots need separate measurements on Windows");
+Check(CapabilityPolicy.Evaluate(plan, deferred, "b31", "complete", false, interactive:true)
+    .All(x=>x.State is not ("needs_check" or "prerequisites_met")), "Missing binding cannot be bypassed");
+Check(CapabilityPolicy.Evaluate(plan, deferred, "b31", "complete", true)
+    .Where(x=>x.Id is "native-esim" or "physical-euicc").All(x=>x.State=="unknown"), "Offline reports remain passive");
 var b27Results=MeasuredResults("b27");
 var interrupted = b27Results.Select(p => p.Id == "identity" ? p with {Truncated=true} : p).ToArray();
 Check(FirmwareResearchEngine.MatchProfile(productionSpec,interrupted) is null, "A truncated success cannot identify firmware");

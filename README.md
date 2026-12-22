@@ -4,35 +4,36 @@
 
 Manage your **ZTE U60 Pro (MU5250)** from macOS, Windows or a browser. Check your firmware, set up a separate network with VPN, configure IPv4 TTL, view eSIM profiles and back up your modem.
 
-**[Stable 1.33](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.33)** · [1.35 source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
+**[Stable 1.35.1](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.35.1)** · [Build from source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
 
-**Setup wizard in 1.35** · Click **Connect**. If SSH is ready, you can manage the modem immediately. On first setup, choose a full or custom installation and review the list before clicking **Install**.
+**Setup wizard in 1.35.1** · Click **Connect**. If SSH is ready, you can manage the modem immediately. On first setup, choose a full or custom installation and review the list before clicking **Install**.
 
-[Setup guide with screenshots](docs/SETUP.md) · [Illustrated PDF in Russian](docs/setup/Setup-1.35-ru.pdf)
+[Setup guide with screenshots](docs/SETUP.md) · [Illustrated PDF in Russian](docs/setup/Setup-1.35.1-ru.pdf)
 
-![Connect in ZTE U60Pro Manager 1.35 on macOS](docs/images/1.35/macos-setup-start-en.png)
+![Connect in ZTE U60Pro Manager 1.35.1 on macOS](docs/images/1.35.1/macos-setup-start-en.png)
 
 ## Downloads
 
-Choose the ZIP for your computer. It includes the agent, dashboard and VPN components. The wizard is available in [1.35 builds from source](docs/BUILD.md). The downloads below are for stable 1.33 with the earlier setup screen.
+Choose the ZIP for your computer. It includes the wizard, agent, dashboard and VPN components. The separate agent archive is for manual updates.
 
-| Platform | Stable 1.33 |
+| Platform | Stable 1.35.1 |
 | --- | --- |
-| macOS 13+ · Apple Silicon | [ZIP · build 84](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-U60Pro-Manager-1.33-macOS-arm64.zip) |
-| Windows x64 · portable | [ZIP · 1.33.0.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-U60Pro-Manager-1.33-Windows-x64-portable.zip) |
-| Agent and dashboard · Linux ARM64 | [2.13.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-Agent-2.13.0-aarch64-linux-musl.tar.gz) |
-| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/SHA256SUMS) |
+| macOS 13+ · Apple Silicon | [ZIP · build 87](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-macOS-arm64.zip) |
+| Windows x64 · portable | [ZIP · 1.35.1.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-Windows-x64-portable.zip) |
+| Agent and dashboard · Linux ARM64 | [2.14.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-Agent-2.14.0-aarch64-linux-musl.tar.gz) |
+| Setup guide | [PDF in Russian](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/Setup-1.35.1-ru.pdf) |
+| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/SHA256SUMS) |
 
 Verify the SHA-256 checksum first. The macOS app is ad hoc signed without Apple notarization. The unsigned Windows package includes .NET 10. USB ADB on Windows may require a driver.
 
 ## Quick start
 
 1. Extract the ZIP and open **ZTE U60Pro Manager**. On Windows, keep the `Resources` directory next to the EXE.
-2. Join the modem’s main Wi-Fi. For first setup, connect a USB data cable as well. In **1.35**, click **Connect** and follow the [setup wizard](docs/SETUP.md). In **1.33**, use your existing SSH connection or follow the [access setup guide](docs/ADB-PREPARATION.md).
-3. Open **About modem → Capabilities → Check capabilities**. Expand a row to see limitations. Back up the modem before changing settings.
+2. Join the modem’s main Wi-Fi. For first setup, connect a USB data cable as well. Click **Connect** and follow the [setup wizard](docs/SETUP.md).
+3. Open **About modem → Capabilities → Check capabilities**. Click **Check SIM and eSIM** to identify both cards and check for profile download support. Back up the modem before changing settings.
 4. For browser access, update **the agent and dashboard together**. Set your own password. Open the dashboard at `http://192.168.0.1:8080` by default, then choose **System → Capabilities**. Keep the dashboard and API (port 9090) on a trusted local network.
 
-### Use VPN over USB in 1.34 and 1.35
+### Use VPN over USB
 
 ![VPN preset and USB network selection](docs/images/1.34/web-vpn-en.png)
 
@@ -50,7 +51,7 @@ The confirmed model is **ZTE U60 Pro (MU5250)**. The rows below cover firmware v
 
 | Family | Software version | Modem firmware | Verified scope |
 | --- | --- | --- | --- |
-| **CN B31** | `CN_ZTE_MU5250V1.0.0B31` | `BD_CNMU5250V1.0.0B31` | On one device, 1.34 verified updates, a VPN preset, USB switching in both directions, DHCP, DNS and HTTPS over USB. eUICC reads and outbound TTL were tested with 1.32.1. |
+| **CN B31** | `CN_ZTE_MU5250V1.0.0B31` | `BD_CNMU5250V1.0.0B31` | On one device, 1.35.1 verified SSH and both SIM slots. The 1.34 checks covered updates, a VPN preset, USB switching in both directions, DHCP, DNS and HTTPS over USB. eUICC reads and outbound TTL were tested with 1.32.1. |
 | **FLY B11 / B27** | `FLY_CN_MU5250V1.0.0B11` | `BD_FLYMODEMMU5250V1.0.0B27` | Earlier hardware run confirmed setup and agent installation. Adapters tested offline. |
 | **FLY B13 / B28** | `FLY_CN_MU5250V1.0.0B13` | `BD_FLYMODEMMU5250V1.0.0B28` | VPN adapter tested against captured firmware components. |
 | **FLY B14 / B29** | `FLY_CN_MU5250V1.0.0B14` | `BD_FLYMODEMMU5250V1.0.0B29` | VPN, IPv4 TTL and display translation checked against firmware files. |
@@ -59,7 +60,7 @@ The confirmed model is **ZTE U60 Pro (MU5250)**. The rows below cover firmware v
 
 On other firmware, start with the read-only SSH check. Manager checks the requirements again before applying each change. [Compatibility by feature](docs/FIRMWARE-COMPATIBILITY.md) · [B31 test results in Russian](docs/MODEM-CAPABILITIES.ru.md).
 
-The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check covers full image restoration. The agent checks 10 readings and installed components. Use **eSIM** for a separate check of card profiles.
+The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check covers full image restoration. The agent checks 10 readings and installed components. The capabilities view summarizes the card check. Open **eSIM** to view and manage profiles.
 
 ## Modem requirements
 
@@ -68,7 +69,7 @@ The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check
 - **VPN and USB.** VPN needs the guest Wi-Fi interfaces. Disable Mesh and conflicting proxies. VPN and TTL require software packet processing. Presets use Mihomo. IKEv2 routes private networks and DNS through the VPN. Public IPv4 uses LTE.
 - **Backups.** Modem changes can cause data loss or damage. Windows supports eMMC image creation and verification. Restoring an image requires macOS and a separate recovery environment, which is not included. Live snapshots are non-atomic and exclude RPMB and OTP.
 
-**Verification** · [Connect in 1.35 on B31](docs/SETUP.md#verification-in-135) · [Manager 1.34 on CN B31](docs/RELEASE-1.34.md) · [1.33 on Windows 11 ARM](docs/RELEASE-1.33.md). Check diagnostic archives for personal data before sharing.
+**Verification** · [B31 modem and Windows 11](docs/RELEASE-1.35.1.md) · [VPN and USB networking](docs/RELEASE-1.34.md). Check diagnostic archives for personal data before sharing.
 
 ## Screenshots
 
