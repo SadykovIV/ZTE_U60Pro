@@ -5,10 +5,10 @@ umask 077
 stage=${1:-}; action=${2:-install}
 case "$stage" in /tmp/zte-vpn-agent-????????-????-????-????-????????????) ;; *) exit 64;; esac
 case "$action" in preflight|install) ;; *) exit 64;; esac
-agent_sha=6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380
-dashboard_sha=f389608359a0b084bf04539a3b68b6c9c6938cea467ab85e9bf012532edb5f9e
+agent_sha=775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203
+dashboard_sha=028a32a5a9c8939f14ad32105afd9639a9cce0e2157a766e63552f28d44c0b22
 web_sha=76f021c43a02eab5bb634b01461370fcb8bfb270b1f14e348e5b57acb43b1d12
-dashboard_installer_sha=759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68
+dashboard_installer_sha=068a1387467bd399e9a608c59c849188b81c86095b62b8dc59c2abfb5c15298d
 hash() { sha256sum "$1" | awk '{print $1}'; }
 [ -d "$stage" ] && [ ! -L "$stage" ] && [ "$(stat -c '%u:%a' "$stage")" = 0:700 ] || exit 1
 [ -f "$stage/dashboard-install.sh" ] && [ ! -L "$stage/dashboard-install.sh" ] || exit 1

@@ -51,23 +51,24 @@ def main(receipt_name='public-release-verification.json'):
                 need(hashlib.sha256(data).hexdigest()==BASELINE_DEPENDENCIES_SHA,'Baseline manifest snapshot mismatch')
                 baseline=json.loads(data)
                 # The pinned manifest digest above authenticates the archive name, URL and checksum together.
-                dependency_snapshot={'path':member.name,'sha256':BASELINE_DEPENDENCIES_SHA,'source_ref':BASELINE_REF,'archive_sha256':baseline['sha256'],'current_metadata_may_change':True}
+                dependency_snapshot={'path':member.name,'sha256':BASELINE_DEPENDENCIES_SHA,'source_ref':BASELINE_REF,'archive_sha256':baseline['sha256'],'current_metadata_may_change':False}
+            if member.name == LPAC_VERSION_HEADER:
+                expected = lpac_version_header(ROOT)
             else:
-                if member.name == LPAC_VERSION_HEADER:
-                    expected = lpac_version_header(ROOT)
-                else:
-                    source = ROOT/member.name
-                    need(source.is_file(), 'Missing source '+member.name)
-                    expected = source.read_bytes()
-                need(expected == data, 'Source correspondence mismatch '+member.name)
-                current_matches+=1
+                source = ROOT/member.name
+                need(source.is_file(), 'Missing source '+member.name)
+                expected = source.read_bytes()
+            need(expected == data, 'Source correspondence mismatch '+member.name)
+            current_matches+=1
             need(str(ROOT).encode() not in data and str(Path.home()).encode() not in data,'Host path in source archive')
-        for name in ['tools/generate_hardware_catalog.py', 'ModemAgent/hardware/catalog.json',
+        for name in ['MacIMEI/Sources/VPNSettings.swift','Windows_x64/sync_public_resources.py',
+                     'ModemAgent/vpnctl/src/presets.rs','ModemAgent/web-app/src/features/network/VpnPresets.tsx',
+                     'tools/generate_hardware_catalog.py', 'ModemAgent/hardware/catalog.json',
                      'ModemAgent/agent/src/hardware/catalog.rs', 'ModemAgent/agent/src/hardware/mod.rs',
                      'ModemAgent/web-app/src/data/capabilityIds.ts', 'ModemAgent/web-app/src/features/system/CapabilitiesTab.tsx',
                      LPAC_VERSION_HEADER,'third_party/lpac/src/version.h.in','third_party/lpac/cmake/git-version.cmake','tools/build.py','tools/esim-app/build_runtime.py','tools/removable-euicc/certs/gsma-rsp-roots.pem','third_party/lpac/src/applet/version.h','ModemAgent/agent/src/esim/radio.rs','MacIMEI/Resources/VPN/manager.sh','LICENSE-SCOPE.md','tools/removable-euicc/device/component.json','tools/removable-euicc/device/COMPONENT-NOTICE.txt']:
             need(name in names,'Missing build input '+name)
-    need(dependency_snapshot is not None and current_matches==count-1,'Missing bounded dependency snapshot')
+    need(dependency_snapshot is not None and current_matches==count,'Missing bounded dependency snapshot')
     component_path=ROOT/'tools/removable-euicc/device/component.json'
     component=json.loads(component_path.read_text())
     need(component['license_status']=='license_unspecified','Incorrect QMI/ES10 license status')
@@ -83,6 +84,7 @@ def main(receipt_name='public-release-verification.json'):
     need(component_files==expected_component_files,'Component scope mismatch')
     provenance=json.loads((MAC/'Esim/PROVENANCE.json').read_text())
     need(provenance['license_status']=={'qmi_es10':'license_unspecified'} and provenance['qmi_component']==component and provenance['qmi_component_manifest_sha256']==digest(component_path),'Component provenance mismatch')
+    need(provenance['archived_dependency_snapshot']=={k:dependency_snapshot[k] for k in ('path','source_ref','sha256')},'Dependency provenance mismatch')
     need(provenance['source_archive_files']==count and provenance['source_archive_sha256']==digest(sources),'Source provenance mismatch')
     for bundled,source in [('NOTICE-QMI-ES10.txt','tools/removable-euicc/device/COMPONENT-NOTICE.txt'),('LICENSE-SCOPE.md','LICENSE-SCOPE.md'),('LICENSE-agent-MIT.txt','ModemAgent/LICENSE'),('LICENSE-lpac-AGPL-3.0.txt','third_party/lpac/src/LICENSE'),('LICENSE-libeuicc-LGPL-2.1.txt','third_party/lpac/euicc/LICENSE'),('LICENSE-cJSON-MIT.txt','third_party/lpac/cjson/LICENSE')]:
         need((MAC/'Esim'/bundled).read_bytes()==(ROOT/source).read_bytes(),'License or notice differs from source')

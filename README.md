@@ -4,7 +4,7 @@
 
 Manage a **ZTE U60 Pro (MU5250)** from macOS, Windows or a browser. Check what your firmware supports, set up a separate Wi-Fi network with VPN, configure IPv4 TTL, read profiles on compatible eUICCs and back up the modem. The web dashboard runs on the router.
 
-**[Stable 1.32](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.32)** · [Pre-release 1.32.1](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.32.1) · [Release notes](docs/RELEASE-1.32.1.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
+**[Stable 1.33](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.33)** · [Release notes](docs/RELEASE-1.33.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
 
 ![VPN profiles, subscriptions and USB network in ZTE U60Pro Manager for macOS](docs/images/1.32.1/macos-vpn-en.png)
 
@@ -12,15 +12,15 @@ Manage a **ZTE U60 Pro (MU5250)** from macOS, Windows or a browser. Check what y
 
 ## Downloads
 
-Download the ZIP for your computer. It includes both the agent and the dashboard. Choose 1.32.1 for the new Capabilities tab.
+Download the ZIP for your computer. It includes the agent and dashboard.
 
-| Platform | 1.32 · stable | 1.32.1 · pre-release |
-| --- | --- | --- |
-| macOS 13+ · Apple Silicon | [ZIP · build 82](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32/ZTE-U60Pro-Manager-1.32-macOS-arm64.zip) | [ZIP · build 83](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32.1/ZTE-U60Pro-Manager-1.32.1-macOS-arm64.zip) |
-| Windows x64 · portable | [ZIP · 1.32.0.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32/ZTE-U60Pro-Manager-1.32-Windows-x64-portable.zip) | [ZIP · 1.32.1.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32.1/ZTE-U60Pro-Manager-1.32.1-Windows-x64-portable.zip) |
-| Agent and dashboard for the modem · Linux ARM64 | [2.12.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32/ZTE-Agent-2.12.0-aarch64-linux-musl.tar.gz) | [2.13.0-preview.2](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32.1/ZTE-Agent-2.13.0-preview.2-aarch64-linux-musl.tar.gz) |
+| Platform | Stable 1.33 |
+| --- | --- |
+| macOS 13+ · Apple Silicon | [ZIP · build 84](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-U60Pro-Manager-1.33-macOS-arm64.zip) |
+| Windows x64 · portable | [ZIP · 1.33.0.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-U60Pro-Manager-1.33-Windows-x64-portable.zip) |
+| Agent and dashboard for the modem · Linux ARM64 | [2.13.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/ZTE-Agent-2.13.0-aarch64-linux-musl.tar.gz) |
 
-Check the [SHA-256 for 1.32.1](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.32.1/SHA256SUMS) before launch. The macOS app is ad hoc signed and has no Apple notarization. The unsigned Windows package includes .NET 10. USB ADB on Windows may require a driver.
+Check the [SHA-256 for 1.33](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.33/SHA256SUMS) before launch. The macOS app is ad hoc signed and has no Apple notarization. The unsigned Windows package includes .NET 10. USB ADB on Windows may require a driver.
 
 ## Supported ZTE U60 Pro / MU5250 firmware
 
@@ -41,7 +41,7 @@ On other firmware, start with the read-only SSH check. Manager checks the requir
 
 1. Extract the ZIP and open **ZTE U60Pro Manager**. On Windows, keep the `Resources` directory next to the EXE.
 2. Join the router's local network. In **Modem preparation**, use an existing SSH connection. For first-time setup, attach USB and follow the [access setup guide](docs/ADB-PREPARATION.md). Setup requires root USB ADB. Enabling USB debug through the stock web interface requires its password.
-3. In 1.32.1, open **About modem → Capabilities → Check capabilities**. Expand a row to see limitations. Back up the modem before changing settings.
+3. Open **About modem → Capabilities → Check capabilities**. Expand a row to see limitations. Back up the modem before changing settings.
 4. For browser access, update **the agent and dashboard together**. Set your own password. Open the dashboard at `http://192.168.0.1:8080` by default, then choose **System → Capabilities**. Keep the dashboard and API (port 9090) on a trusted local network.
 
 ## Screenshots
@@ -66,10 +66,10 @@ The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check
 
 - **Power and access.** Use stable power and keep space free in `/data`. Desktop operations use SSH. The web dashboard requires the permanent agent. Update Launcher separately for the modem display.
 - **SIM and eSIM.** Manager recognizes an ordinary SIM, a removable eUICC (slot 1) and a compatible replacement internal eUICC (slot 2). Custom profiles cannot be provisioned on the stock ZTE chip. If two eUICCs are present, choose one explicitly. Select that SIM for mobile service in the modem settings before enabling a profile. [Card configurations](docs/UNIFIED-SIM.md).
-- **VPN and USB.** VPN uses the guest Wi-Fi interfaces. Disable Mesh and conflicting proxies. VPN and TTL require the software packet path. Manager bundles controller 1.7.0 and preserves an existing verified build of 1.8.1. With 1.8.1 the dashboard can switch USB networks.
+- **VPN and USB.** VPN uses the guest Wi-Fi interfaces. Disable Mesh and conflicting proxies. VPN and TTL require the software packet path. Bundled controller 1.9.0 supports VPN presets and additional XHTTP settings. The USB selector requires the verified 1.8.1 controller. Manager preserves that build during updates. Presets are unavailable on 1.8.1.
 - **Backups.** Modem changes can cause data loss or damage. Windows supports eMMC image creation and verification. Restoring an image requires macOS and a separate recovery environment, which is not included. Live snapshots are non-atomic and exclude RPMB and OTP.
 
-**Test scope for 1.32.1.** On B31 the modem received an HTTPS response over VPN and the Mac reached the dashboard over USB. Inbound TTL rule hits, internet access from the Mac over USB and a reboot remain unverified. The Windows build was cross-compiled and checked on macOS with the same readings and Avalonia tests. Native Windows execution remains unverified. Inspect diagnostic archives before sharing because automated redaction can miss personal data.
+**Verification for 1.33.** The x64 app ran on Windows 11 ARM under Parallels. UI, VPN, eSIM and recovery tests used fixtures. No physical modem was used for this run. [CN B31 results](docs/MODEM-CAPABILITIES.ru.md) apply to 1.32.1. Inbound TTL hits, internet access from the Mac over USB and a reboot still need verification. Inspect diagnostic archives for personal data before sharing.
 
 ## Documentation and source
 

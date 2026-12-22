@@ -16,7 +16,7 @@ function load(name, deps = {}, globals = {}) {
 const ids = load('data/capabilityIds.ts')
 const { parseSnapshot } = load('data/capabilities.ts', { './capabilityIds': ids })
 const fixture = () => ({
-  scope: 'agent', schema: 1, agent_version: '2.13.0-preview.2',
+  scope: 'agent', schema: 1, agent_version: '2.13.0',
   features: [
     ...['memory', 'battery', 'firmware', 'signal', 'wan', 'thermal']
       .map(id => ({ id, state: 'prerequisites_met', reason: 'observed' })),

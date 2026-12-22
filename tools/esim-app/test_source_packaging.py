@@ -46,26 +46,28 @@ class BootstrapSnapshotTests(unittest.TestCase):
             self.assertEqual(packaging.baseline_dependencies(), self.baseline)
             run.assert_not_called()
 
-    def test_changed_current_metadata_uses_exact_pinned_ref(self):
-        self.path.write_bytes(b'{"fixture": "new release"}')
-        result = subprocess.CompletedProcess([], 0, stdout=self.baseline)
-        with patch.object(packaging.subprocess, 'run', return_value=result) as run:
-            self.assertEqual(packaging.baseline_dependencies(), self.baseline)
-            self.assertEqual(run.call_args.args[0], ['git', 'show', packaging.BASELINE_REF + ':tools/dependencies.json'])
-            self.assertTrue(run.call_args.kwargs['check'])
-
-    def test_changed_ref_content_refuses(self):
-        self.path.write_bytes(b'new release')
-        result = subprocess.CompletedProcess([], 0, stdout=b'not pinned')
-        with patch.object(packaging.subprocess, 'run', return_value=result):
-            with self.assertRaises(SystemExit):
+    def test_changed_manifest_cannot_be_hidden_by_a_git_fallback(self):
+        self.path.write_bytes(b'{"fixture": "unexpected manifest"}')
+        with patch.object(packaging.subprocess, 'run') as run:
+            with self.assertRaisesRegex(SystemExit, "verified pin"):
                 packaging.baseline_dependencies()
+            run.assert_not_called()
 
-    def test_missing_ref_never_falls_back_to_new_metadata(self):
-        self.path.write_bytes(b'new release')
-        with patch.object(packaging.subprocess, 'run', side_effect=subprocess.CalledProcessError(128, ['git'])):
-            with self.assertRaises(subprocess.CalledProcessError):
-                packaging.baseline_dependencies()
+    def test_missing_manifest_is_an_error(self):
+        with self.assertRaises(FileNotFoundError):
+            packaging.baseline_dependencies()
+
+    def test_archive_includes_current_client_and_dependency_sources(self):
+        self.path.write_bytes(self.baseline)
+        files = ['MacIMEI/Sources/VPNSettings.swift', 'Windows_x64/sync_public_resources.py']
+        for name in files:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        data, _ = packaging.source_archive()
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            for name in files + ['tools/dependencies.json']:
+                self.assertEqual(archive.extractfile(name).read(), (self.root / name).read_bytes())
 
     def test_archive_is_identical_before_and_after_lpac_build(self):
         self.path.write_bytes(self.baseline)
@@ -94,6 +96,7 @@ class BootstrapSnapshotTests(unittest.TestCase):
                   'MacIMEI/Tests/test_component_cleanup.py', 'MacIMEI/Tests/test_onboarding_install.py',
                   'MacIMEI/Tests/test_onboarding_startup.py', 'MacIMEI/Tests/agent_installation_test.py',
                   'tools/esim-app/test_dashboard_installer.py', 'tools/esim-app/test_dashboard_migration_contract.py',
+                  'tools/esim-app/verify_public_release.py',
                   'MacIMEI/Resources/Onboarding/clean-components.sh',
                   'MacIMEI/Resources/Onboarding/setup-agent.sh',
                   'MacIMEI/Resources/Onboarding/start_zte_imei_studio.sh',

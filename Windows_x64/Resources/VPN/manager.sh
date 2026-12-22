@@ -72,6 +72,11 @@ recover() {
         cp "$ROOT/transaction/active" "$ROOT/active.new"
         mv "$ROOT/active.new" "$ROOT/active"
     else rm -f "$ROOT/active"; fi
+    # Older journals and ordinary profile switches may have no preset snapshot.
+    if [ -f "$ROOT/transaction/presets.json" ]; then
+        cp "$ROOT/transaction/presets.json" "$ROOT/presets.json.new"
+        mv "$ROOT/presets.json.new" "$ROOT/presets.json"
+    fi
     sync
     mv "$ROOT/transaction" "$ROOT/transaction.done"
     sync

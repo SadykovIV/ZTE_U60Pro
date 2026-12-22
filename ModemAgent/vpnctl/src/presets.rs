@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
@@ -589,25 +588,9 @@ pub fn runtime_config(preset: &Preset, ids: &[String], profiles: &[Value]) -> Re
     Ok(base_config(proxies(ids, profiles)?, group))
 }
 
-pub fn applied(preset: &Preset, ids: &[String], config: &Value) -> bool {
-    let live: Vec<&str> = config["proxies"]
-        .as_array()
-        .map(|list| list.iter().filter_map(|proxy| proxy["name"].as_str()).collect())
-        .unwrap_or_default();
-    if live != ids.iter().map(String::as_str).collect::<Vec<_>>() {
-        return false;
-    }
-    let group = &config["proxy-groups"][0];
-    if group["type"].as_str() != Some(group_type(preset)) {
-        return false;
-    }
-    let kind = group_type(preset);
-    if kind == "url-test" || kind == "fallback" {
-        group["url"].as_str() == Some(preset.test_url.as_str())
-            && group["interval"].as_u64() == Some(preset.interval)
-    } else {
-        true
-    }
+fn applied(preset: &Preset, ids: &[String], profiles: &[Value], live: &Value) -> bool {
+    // Subscription refreshes may update endpoints without changing their IDs.
+    runtime_config(preset, ids, profiles).is_ok_and(|config| &config == live)
 }
 
 pub fn live_proxy_for(config: &Value, id: &str) -> Option<Value> {
@@ -908,7 +891,7 @@ pub fn resume_active() -> Result<bool> {
 }
 
 pub fn activate_preset(id: &str) -> Result<()> {
-    let store = load()?;
+    let mut store = load()?;
     let preset = store.find(id)?.clone();
     let catalog = crate::catalog()?;
     let (ids, total) = candidate_ids(&preset, &catalog.profiles);
@@ -921,45 +904,14 @@ pub fn activate_preset(id: &str) -> Result<()> {
     let config = runtime_config(&preset, &ids, &catalog.profiles)?;
     crate::validate_config(config.clone())?;
     let live = crate::json_file(&crate::path("config.json")).ok();
-    if store.active == id
-        && live.as_ref().is_some_and(|value| applied(&preset, &ids, value))
-        && crate::path("config.json").is_file()
-    {
+    if store.active == id && live.as_ref() == Some(&config) {
         crate::manager("enable")?;
         crate::audit("preset_activated", id)?;
         return Ok(());
     }
-    // Publish a complete rollback snapshot before changing either live file.
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(crate::path("transaction.preparing"))
-        .map_err(|_| "VPN_WRITE_FAILED")?;
-    for file in ["config.json", "active"] {
-        if crate::path(file).exists() {
-            crate::atomic(
-                &crate::path(&format!("transaction.preparing/{file}")),
-                &crate::read(&crate::path(file), 128 * 1024)?,
-            )?;
-        }
-    }
-    fs::rename(crate::path("transaction.preparing"), crate::path("transaction"))
-        .map_err(|_| "VPN_WRITE_FAILED")?;
-    File::open(crate::ROOT)
-        .and_then(|file| file.sync_all())
-        .map_err(|_| "VPN_WRITE_FAILED")?;
-    crate::write_json(&crate::path("config.json"), &config)?;
-    crate::connect_profile(crate::manager)?;
-    crate::atomic(&crate::path("active"), ids[0].as_bytes())?;
-    fs::rename(crate::path("transaction"), crate::path("transaction.done"))
-        .map_err(|_| "VPN_WRITE_FAILED")?;
-    File::open(crate::ROOT)
-        .and_then(|file| file.sync_all())
-        .map_err(|_| "VPN_WRITE_FAILED")?;
-    fs::remove_dir_all(crate::path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
-    let mut store = load()?;
     store.active = id.to_owned();
     store.selection.remove(id);
-    save(&store)?;
+    crate::switch_runtime(&config, &ids[0], Some(&store))?;
     if let Err(code) = auto_ping(&preset, &ids, &catalog.profiles) {
         let _ = crate::audit_event("preset_ping_pending", id, Some(code));
     }
@@ -1007,30 +959,22 @@ pub fn sync_active() -> Result<()> {
     Ok(())
 }
 
-pub fn clear_selection() -> Result<()> {
-    let (mut store, preset_error) = load_lenient();
-    if preset_error.is_some() {
-        return Ok(());
+pub fn cleared_selection() -> Option<Store> {
+    let (mut store, _) = load_lenient();
+    if store.active.is_empty() {
+        return None;
     }
-    if !store.active.is_empty() {
-        store.selection.remove(&store.active);
-        store.active.clear();
-        store.ping = None;
-        save(&store)?;
-    }
-    Ok(())
+    store.selection.remove(&store.active);
+    store.active.clear();
+    store.ping = None;
+    Some(store)
 }
 
 pub fn clear_if_gone() -> Result<()> {
-    let (mut store, preset_error) = load_lenient();
-    if preset_error.is_some() {
-        return Ok(());
-    }
-    if !store.active.is_empty() && crate::active()?.is_empty() {
-        store.selection.remove(&store.active);
-        store.active.clear();
-        store.ping = None;
-        save(&store)?;
+    if !crate::path("active").try_exists().map_err(|_| "VPN_INVALID_STATE")? {
+        if let Some(store) = cleared_selection() {
+            save(&store)?;
+        }
     }
     Ok(())
 }
@@ -1084,7 +1028,7 @@ pub fn status_rows(
         let mut entry = serde_json::to_value(preset).map_err(|_| "VPN_INVALID_STATE")?;
         entry["mode"] = json!(preset.mode.as_str());
         entry["active"] = json!(is_active);
-        entry["applied"] = json!(is_active && live.is_some_and(|value| applied(preset, &ids, value)));
+        entry["applied"] = json!(is_active && live.is_some_and(|value| applied(preset, &ids, profiles, value)));
         entry["match_ids"] = json!(matched);
         entry["match_count"] = json!(match_total);
         entry["candidate_count"] = json!(total);
@@ -1211,10 +1155,13 @@ mod tests {
         assert_eq!(config["rules"], json!(["MATCH,PRESET"]));
         assert_eq!(config["dns"]["nameserver"], json!(["https://1.1.1.1/dns-query#PRESET"]));
         assert_eq!(config["external-controller-unix"], SOCKET);
-        assert!(applied(&p, &ids, &config));
+        assert!(applied(&p, &ids, &profiles, &config));
+        let mut changed = profiles.clone();
+        changed[0]["proxy"]["server"] = json!("changed.example.org");
+        assert!(!applied(&p, &ids, &changed, &config));
         let mut other = config.clone();
         other["proxy-groups"][0]["interval"] = json!(600);
-        assert!(!applied(&p, &ids, &other));
+        assert!(!applied(&p, &ids, &profiles, &other));
         for mode in [Mode::Manual, Mode::Ordered] {
             let mut fallback = p.clone();
             fallback.mode = mode;
@@ -1222,10 +1169,10 @@ mod tests {
             assert_eq!(auto["proxy-groups"][0]["type"], "fallback");
             assert_eq!(auto["proxy-groups"][0]["url"], DEFAULT_TEST_URL);
             assert_eq!(auto["proxy-groups"][0]["interval"], 300);
-            assert!(applied(&fallback, &ids, &auto));
+            assert!(applied(&fallback, &ids, &profiles, &auto));
             let mut stale = auto.clone();
             stale["proxy-groups"][0]["interval"] = json!(600);
-            assert!(!applied(&fallback, &ids, &stale));
+            assert!(!applied(&fallback, &ids, &profiles, &stale));
         }
     }
 
@@ -1247,7 +1194,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn kernel_ids_are_valid_for_presets() {
+        assert!(profile::valid_id(&crate::new_id().unwrap()));
+    }
+
+    #[test]
     fn build_validates_terms_url_interval_and_ids() {
+        // Use the edit path to test validation on hosts without Linux procfs.
         let input = Input {
             name: "CN".into(),
             include: vec![" cn ".into(), "cn".into()],
@@ -1257,18 +1211,18 @@ mod tests {
             test_url: None,
             interval: None,
         };
-        let preset = build(input, None).unwrap();
+        let preset = build(input, Some("30000000-0000-0000-0000-000000000001")).unwrap();
         assert_eq!(preset.include, vec!["cn"]);
         assert_eq!(preset.test_url, DEFAULT_TEST_URL);
         assert_eq!(preset.interval, DEFAULT_INTERVAL);
         let bad = |url: &str| {
             build(Input { name: "x".into(), include: vec![], exclude: vec![], mode: Mode::Manual,
-                order: vec![], test_url: Some(url.into()), interval: None }, None)
+                order: vec![], test_url: Some(url.into()), interval: None }, Some("30000000-0000-0000-0000-000000000001"))
         };
         assert!(bad("http://example.test").is_err());
         assert!(bad("https://example.test").is_ok());
         assert!(build(Input { name: "x".into(), include: vec![], exclude: vec![], mode: Mode::Manual,
-            order: vec!["bad".into()], test_url: None, interval: None }, None).is_err());
+            order: vec!["bad".into()], test_url: None, interval: None }, Some("30000000-0000-0000-0000-000000000001")).is_err());
     }
 
     #[test]
@@ -1298,7 +1252,7 @@ mod tests {
         assert_eq!(ordered, vec!["20000000-0000-0000-0000-000000000001".to_string(), "20000000-0000-0000-0000-000000000002".to_string()]);
         assert_eq!(total, 2);
         let built = build(Input { name: "x".into(), include: vec![], exclude: vec![], mode: Mode::Fastest,
-            order: vec!["20000000-0000-0000-0000-000000000001".into()], test_url: None, interval: None }, None).unwrap();
+            order: vec!["20000000-0000-0000-0000-000000000001".into()], test_url: None, interval: None }, Some("30000000-0000-0000-0000-000000000001")).unwrap();
         assert!(built.order.is_empty());
     }
 

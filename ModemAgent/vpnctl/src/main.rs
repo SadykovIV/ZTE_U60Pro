@@ -227,6 +227,56 @@ fn connect_profile(mut action: impl FnMut(&str) -> Result<()>) -> Result<()> {
     }
     Ok(())
 }
+/// A profile, its live configuration and its preset selection share a commit point.
+/// Snapshot the store only when replacing a previously loaded, valid selection.
+fn switch_runtime(config: &Value, id: &str, selection: Option<&presets::Store>) -> Result<()> {
+    let bytes = serde_json::to_vec(config).map_err(|_| "VPN_WRITE_FAILED")?;
+    // The next activation must be able to read and snapshot this configuration.
+    if bytes.len() > 128 * 1024 {
+        return Err("VPN_INVALID_STATE");
+    }
+    DirBuilder::new()
+        .mode(0o700)
+        .create(path("transaction.preparing"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    for file in ["config.json", "active", "presets.json"] {
+        if file == "presets.json" {
+            if selection.is_none() {
+                continue;
+            }
+        } else if !path(file).try_exists().map_err(|_| "VPN_INVALID_STATE")? {
+            continue;
+        }
+        atomic(
+            &path(&format!("transaction.preparing/{file}")),
+            &read(&path(file), 128 * 1024)?,
+        )?;
+    }
+    fs::rename(path("transaction.preparing"), path("transaction"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(ROOT)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    let stage = || -> Result<()> {
+        atomic(&path("config.json"), &bytes)?;
+        atomic(&path("active"), id.as_bytes())?;
+        if let Some(store) = selection {
+            presets::save(store)?;
+        }
+        Ok(())
+    };
+    if let Err(code) = stage() {
+        let _ = manager("recover");
+        return Err(code);
+    }
+    connect_profile(manager)?;
+    fs::rename(path("transaction"), path("transaction.done"))
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    File::open(ROOT)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| "VPN_WRITE_FAILED")?;
+    fs::remove_dir_all(path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")
+}
 struct Lock {
     token: Vec<u8>,
     owned: bool,
@@ -786,6 +836,8 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         recover_runtime(matches!(req, Request::SetEnabled { enabled: false }), manager)?;
     }
     finish_deletion(Path::new(ROOT), || manager("disable"))?;
+    // A previous deletion might have stopped after removing the live files.
+    presets::clear_if_gone()?;
     if matches!(&req, Request::Delete { .. } | Request::DeleteProfiles { .. }) {
         presets::sync_active()?;
     }
@@ -894,38 +946,8 @@ fn dispatch_inner(req: Request) -> Result<Value> {
                 run("/bin/sh", &["/data/zte-vpn/ikev2.sh", "check"], 10)?;
             }
             audit("activate_requested", &id)?;
-            // Publish a complete rollback snapshot before changing either live file.
-            DirBuilder::new()
-                .mode(0o700)
-                .create(path("transaction.preparing"))
-                .map_err(|_| "VPN_WRITE_FAILED")?;
-            for file in ["config.json", "active"] {
-                if path(file).exists() {
-                    atomic(
-                        &path(&format!("transaction.preparing/{file}")),
-                        &read(&path(file), 128 * 1024)?,
-                    )?;
-                }
-            }
-            fs::rename(path("transaction.preparing"), path("transaction"))
-                .map_err(|_| "VPN_WRITE_FAILED")?;
-            File::open(ROOT)
-                .and_then(|f| f.sync_all())
-                .map_err(|_| "VPN_WRITE_FAILED")?;
-            write_json(
-                &path("config.json"),
-                &runtime_config(&p["proxy"]),
-            )?;
-            connect_profile(manager)?;
-            atomic(&path("active"), id.as_bytes())?;
-            // One durable rename commits the pair. Interrupted cleanup cannot trigger rollback.
-            fs::rename(path("transaction"), path("transaction.done"))
-                .map_err(|_| "VPN_WRITE_FAILED")?;
-            File::open(ROOT)
-                .and_then(|f| f.sync_all())
-                .map_err(|_| "VPN_WRITE_FAILED")?;
-            fs::remove_dir_all(path("transaction.done")).map_err(|_| "VPN_WRITE_FAILED")?;
-            presets::clear_selection()?;
+            let selection = presets::cleared_selection();
+            switch_runtime(&runtime_config(&p["proxy"]), &id, selection.as_ref())?;
             audit("activated", &id)?;
         }
         Request::SetEnabled { enabled } => {

@@ -33,6 +33,13 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(subprocess.run(command).returncode, 1)
     def test_interrupted_application_restores_both(self):
         self.check('transaction', {'config.json':'new','active':'old-id'}, {'config.json':'old','active':'old-id'}, {'config.json':'old','active':'old-id'})
+    def test_selection_shares_config_commit_point(self):
+        old = {'config.json':'old','active':'old-id','presets.json':'old-selection'}
+        new = {'config.json':'new','active':'new-id','presets.json':'new-selection'}
+        self.check('transaction', new, old, old)
+        self.check('transaction.done', new, old, new)
+        self.check('transaction', new, {'active':'old-id','config.json':'old'},
+                   {**old, 'presets.json':'new-selection'})
     def test_interrupted_restore_is_idempotent(self):
         self.check('transaction', {'config.json':'old','active':'new-id'}, {'config.json':'old','active':'old-id'}, {'config.json':'old','active':'old-id'})
     def test_commit_cleanup_never_reverts_new_pair(self):

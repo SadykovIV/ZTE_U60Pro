@@ -65,11 +65,12 @@ def main():
  run([sys.executable,'tools/radio-inspect/build.py'])
  run([sys.executable,'tools/radio-inspect/package_resources.py'])
  run([sys.executable,'tools/esim-app/package_resources.py','--agent',agent,'--sha256',agent_sha])
- # The corresponding modem-source archive has no desktop application sources.
+ # The extracted modem archive has only the desktop sources needed for verification.
  if (ROOT/'Windows_x64/src/Core/AgentPackage.cs').is_file():
   run([sys.executable,'MacIMEI/DeviceHelpers/build.py'])
   run([sys.executable,'Windows_x64/sync_public_resources.py'])
   run([sys.executable,ROOT/'tools/check_cleanup_compatibility.py'])
+  run([sys.executable,ROOT/'tools/esim-app/verify_public_release.py'])
  receipt={'agent_version':tomllib.loads((ROOT/'ModemAgent/agent/Cargo.toml').read_text())['package']['version'],'public_source_rebuild':True,'hardware_tested':False,'agent_sha256':agent_sha,'vpnctl_sha256':helper,'launcher_sha256':sha(RES/'VPN/launcher.so'),'dashboard_installer_sha256':sha(RES/'AgentInstallation/dashboard.sh'),'dashboard_index_sha256':sha(RES/'AgentDashboard/index.html'),'esim_manifest_sha256':sha(RES/'Esim/SHA256.json')}
  (logs/'public-modem-build.json').write_text(json.dumps(receipt,indent=2)+'\n');print(json.dumps(receipt,indent=2))
  if not args.modem_only:

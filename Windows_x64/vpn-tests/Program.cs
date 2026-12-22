@@ -208,7 +208,10 @@ try
             shell = new Shell { RequestReply = Shell.Reply("{\"ok\":false,\"code\":\"VPN_PRIVATE_TOKEN\"}", exit) };
             Check((await Rejected(() => Service(shell).GetVpnStatusAsync())).Contains("VPN_CONTROLLER_FAILED", StringComparison.Ordinal));
         });
-    await Test("Actual emitted guard rejects unsafe layout or hash before executing controller", async () =>
+    // Exercise the emitted POSIX guard on a Unix host. Windows has no /bin/sh.
+    if (OperatingSystem.IsWindows())
+        Console.WriteLine("SKIP POSIX controller guard (requires /bin/sh)");
+    else await Test("Actual emitted guard rejects unsafe layout or hash before executing controller", async () =>
     {
         var shell = new Shell(); await Service(shell).GetVpnStatusAsync();
         var dir = Path.Combine(storage, "controller"); Directory.CreateDirectory(dir);

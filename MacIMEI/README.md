@@ -1,8 +1,8 @@
-# ZTE U60Pro Manager 1.32.1 · macOS 13+ · Apple Silicon · build 83
+# ZTE U60Pro Manager 1.33 · macOS 13+ · Apple Silicon · build 84
 
-[Предварительный выпуск](../docs/RELEASE-1.32.1.md) · [Инструкция](../README.ru.md#быстрый-старт) · [English](../README.md) · [Снимки интерфейса](../docs/images/README.md) · [Сборка](../docs/BUILD.md)
+[Стабильный выпуск](../docs/RELEASE-1.33.md) · [Инструкция](../README.ru.md#быстрый-старт) · [English](../README.md) · [Снимки интерфейса](../docs/images/README.md) · [Сборка](../docs/BUILD.md)
 
-В разделе **О модеме → Возможности** приложение проверяет по SSH условия для 17 функций без записи на модем. Для проверки через браузер обновите агент и веб-панель до `2.13.0-preview.2` и откройте **Система → Возможности**. [Сравнение на CN B31](../docs/MODEM-CAPABILITIES.ru.md).
+В разделе **О модеме → Возможности** приложение проверяет по SSH условия для 17 функций без записи на модем. Для проверки через браузер обновите агент и веб-панель до `2.13.0` и откройте **Система → Возможности**. [Сравнение на CN B31](../docs/MODEM-CAPABILITIES.ru.md).
 
 ## eSIM
 
@@ -32,7 +32,7 @@ TTL, терминал, диагностика и резервные копии. 
 
 Выполняйте общий [процесс сборки](../docs/BUILD.md), чтобы сначала пересобрать
 модемные компоненты, ресурсы и их pins. Затем `cd MacIMEI && ./build.sh` создаёт
-`dist/ZTE U60Pro Manager.app`, ZIP `dist/ZTE-U60Pro-Manager-1.32.1-arm64.zip`
+`dist/ZTE U60Pro Manager.app`, ZIP `dist/ZTE-U60Pro-Manager-1.33-arm64.zip`
 и `dist/build-manifest.json`. Приложение подписывается ad-hoc; это не notarization.
 
 Тесты в `Tests/` используют синтетические данные. `tools/check_diagnostics.py`

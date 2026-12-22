@@ -6,8 +6,8 @@ namespace ZteImeiStudio.Windows.Core;
 /// <summary>The same pinned build is installed permanently and used by private desktop RPC.</summary>
 public static class AgentPackage
 {
-    public const string Version = "2.13.0-preview.2";
-    public const string Sha256 = "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380";
+    public const string Version = "2.13.0";
+    public const string Sha256 = "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203";
     // Verified app 1.24.3 build 38 and its preserved source/artifact receipt.
     public const string LegacyCardCheckSha256 = "413ba4b0a07540d6901e87e74c9730196eb3373cf35b8914e31a8194bfe5a839";
     public const string LegacyPublicSha256 = "c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346";
@@ -22,6 +22,7 @@ public static class AgentPackage
     public const string LegacyLocalEsimRecoverySha256 = "e9f3e2170a7a2fa80a4836fd7d0db92c4aa119b4b8cceaa0907450123de29d19";
     public static string? VersionForHash(string hash) => hash == Sha256 ? Version : hash switch
     {
+        "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380" => "2.13.0-preview.2",
         "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a" => "2.12.3",
         "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d" => "2.13.0-preview.1",
         "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf" => "2.12.0",
@@ -76,6 +77,7 @@ public static class AgentPackage
         "5deb5e93ee7d37403b0a931f0e127c64e4d9b4825855653e5b890572b02848aa",
         "61265282f129109a86bd8f9d39cb0d47fc425ca73a3c5831a9ee3099650eb12c",
         "6168ae6c539bb3ca7136eb40a1d4cae03d75aa18900be105f2ff2d5016da4b5c",
+        "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380",
         "66c3fb83f3db5b194a39db563a453d421f6a4f3ccb9228cf360883ce2fed1629",
         "7603050662473543b01e4cf7529e2ff9e29e7cd615ff1af4be67e77c96d593a6",
         "761da4414bce173edd98712d87470069a32d70c53680da61b5a30e26fa7bd012",

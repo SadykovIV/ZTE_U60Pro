@@ -61,7 +61,7 @@ public sealed record LauncherStatus(string State, bool Running, bool CanInstall,
 public sealed partial class DeviceFeatureService
 {
     private const string LauncherRoot = "/data/zte-launcher";
-    private const string LauncherManifestHash = "fc6d16d62a81e07bcad225fe588568153816a1df22b3d2a9aba80d5fdb5b13bb";
+    private const string LauncherManifestHash = "525dc3beb11ad936a01a7b949cfdaa85fe56c056a2c0fb45c3cfc399e024d3a1";
     private static readonly string[] LauncherNames = ["launcher.so", "launcher-run.sh", "launcher-watch.sh", "launcher-service.sh", "launcher-start.sh", "launcher.sha256", "install-launcher.sh"];
     public async Task<LauncherStatus> GetLauncherStatusAsync(CancellationToken ct = default)
     {

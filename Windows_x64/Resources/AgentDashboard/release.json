@@ -1,6 +1,6 @@
 {
-  "version": "2.13.0-preview.2",
-  "agent_sha256": "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380",
+  "version": "2.13.0",
+  "agent_sha256": "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203",
   "esim": true,
   "esim_protocol": 2,
   "esim_target_mode": "explicit",

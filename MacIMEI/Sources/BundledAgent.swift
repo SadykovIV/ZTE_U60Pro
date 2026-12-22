@@ -3,12 +3,13 @@ import Foundation
 /// Exact agent shipped by automatic setup, the agent installer and VPN updates.
 /// Resource refresh must update these pins before packaging.
 enum BundledAgent {
-    static let version = "2.13.0-preview.2"
-    static let sha256 = "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380"
-    static let dashboardInstallerSHA256 = "759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68"
+    static let version = "2.13.0"
+    static let sha256 = "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203"
+    static let dashboardInstallerSHA256 = "068a1387467bd399e9a608c59c849188b81c86095b62b8dc59c2abfb5c15298d"
     // Exact released hashes verified against release records and the update path.
     // Keep this host check independent of shell source formatting.
     static let supportedUpgradeHashes: Set<String> = [sha256,
+        "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380",
         "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d",
         "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a",
         "cde0597c9595d6e5d97875976e6cce4ead450fd7771dafe1e4bb2e15441552cf",
@@ -71,6 +72,7 @@ enum BundledAgent {
     ]
     static func description(for hash: String) -> String {
         switch hash {
+        case "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380": return "2.13.0-preview.2 · предыдущий агент"
         case "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a": return "2.12.3 · предыдущий агент"
         case "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d": return "2.13.0-preview.1 · предыдущий агент"
         case "0ab7839ccd1b5930d8dcc74665f1ccfc30d0ad74746f73130760da66343c6659": return "2.9.0-esim.9 · предыдущий агент"

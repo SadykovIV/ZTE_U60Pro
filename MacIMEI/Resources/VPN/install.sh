@@ -4,7 +4,7 @@ umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 stage=${1:-}
 ROOT=/data/zte-vpn
-controller_sha=bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244
+controller_sha=9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618
 # Report the exact failed phase; never include device data or helper output.
 phase=INVALID_STAGE
 finish() {

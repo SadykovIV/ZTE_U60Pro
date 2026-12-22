@@ -24,10 +24,10 @@ public enum VpnPasswordMode { Main, Custom, Preserve }
 public sealed partial class DeviceFeatureService
 {
     // The pinned 1.8.1 controller extends the same request contract. Its
-    // runtime is verified by vpnctl itself and is newer than our installer.
+    // runtime is verified by vpnctl itself. Preserve its separate cable API.
     private const string VpnCableHelperHash = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510";
     private const string VpnRoot = "/data/zte-vpn";
-    private const string VpnHelperHash = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244";
+    private const string VpnHelperHash = "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618";
     private const string Legacy12422VpnHelperHash = "b5f581427afd423be3931473db2ce4b496a387b685ab3c48adf26cc597000f9a";
     private const string Legacy12421VpnHelperHash = "82a8b6655ff6cd43938ffe3735e8841599ef6116bf33079d8d203db9415ca3f2";
     private const string Legacy12420VpnHelperHash = "fe1f6d535ccee6ec0f9333c01108b00f35006209850ed641023dbb937dd30b48";
@@ -43,8 +43,8 @@ public sealed partial class DeviceFeatureService
     // Public 1.24.4 build 42 controller. It may only serve a status request.
     private const string LegacyCardStatusVpnHelperHash = "7a8b84c3502e711c6b66c943f883a984dd9ed82da41455fc083ed0cc7d44b6fb";
     private const string VpnAgentHash = AgentPackage.Sha256;
-    private const string DashboardHash = "f1a52523969ba55f54b01562ab82f3e57fa6390e9792cc54033cd04c4d3d4a9a";
-    private const string LauncherHash = "bf5dc15f51eb4fc6a2da8e8ab1b3f4de2aa3aa64087d50e69419df4d895194cf";
+    private const string DashboardHash = "9d3005de9269f39275ef4d2a66f657bdd5b3c7d7fd7a6e1ac5e0997cf53ec2ba";
+    private const string LauncherHash = "123bacff55caa7703a1843a315e619201f002ac1a409fe1546f192506f2d2335";
     private static readonly string[] VpnInstallNames = ["install.sh", "manager.sh", "firewall.sh", "configure.lua", "nft-guard.nft", "dnsmasq.conf", "service.sh", "ikev2.sh", "ikev2-updown.sh", "nft-ikev2-guard.nft", "vpnctl", "mihomo"];
     private static readonly string[] VpnUpgradeNames = ["upgrade-controller.sh", "vpnctl", "manager.sh", "firewall.sh", "configure.lua", "nft-guard.nft", "dnsmasq.conf", "service.sh", "ikev2.sh", "ikev2-updown.sh", "nft-ikev2-guard.nft"];
     private static readonly FrozenSet<string> SupportedVpnStatusHashes = new[]
@@ -74,6 +74,7 @@ public sealed partial class DeviceFeatureService
         "b29d2c2b91fa9d4e5c659473728c13577e8b1a8cae4447231be31ba382511776",
         "b2c3fcfafeccd50fa3000ad5f8f66f1e42ff157b295cdda11dddd31571612af7",
         "b5f581427afd423be3931473db2ce4b496a387b685ab3c48adf26cc597000f9a",
+        "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244",
         "cbcdb1ce6b5a94f7a5868c81f1dd920831e68074fcf3c1588148b5d33b954ba8",
         "cdb01d27775d61bcb3ae14a8d124ccbab683f940f1dcfd2adffa43a6b7b462f0",
         "cf15a6290316dd6832873e35972831a590d70cf0734eb93dbcd96aab87fab6f1",

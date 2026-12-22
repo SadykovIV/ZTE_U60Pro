@@ -334,17 +334,18 @@ enum VPNRequestFailure: LocalizedError, Equatable {
 /// Both the desktop and agent send private JSON on stdin to the same modem helper.
 final class VPNSettingsManager {
     static let root = "/data/zte-vpn"
-    static let launcherHash = "bf5dc15f51eb4fc6a2da8e8ab1b3f4de2aa3aa64087d50e69419df4d895194cf"
+    static let launcherHash = "123bacff55caa7703a1843a315e619201f002ac1a409fe1546f192506f2d2335"
     static let agentHash = BundledAgent.sha256
-    static let dashboardIndexHash = "f1a52523969ba55f54b01562ab82f3e57fa6390e9792cc54033cd04c4d3d4a9a"
-    static let helperHash = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244"
+    static let dashboardIndexHash = "9d3005de9269f39275ef4d2a66f657bdd5b3c7d7fd7a6e1ac5e0997cf53ec2ba"
+    static let helperHash = "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618"
     // 1.8.1 implements the same VPN request contract plus cable_status.
-    // It verifies its own runtime files. Never replace it with bundled 1.7.0.
+    // Preserve its cable API when the bundled controller lacks it.
     static let cableHelperHash = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510"
     static let managedHashes: Set<String> = [helperHash, cableHelperHash]
     // Older builds are restricted to status.
     static let supportedStatusHashes: Set<String> = [
         helperHash,
+        "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244",
         "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510", // 1.8.1 cable controller
         "fb6a965a016953e6b0be10983045f9c1df1dc80a3cc19a69db8e0311728919e7",
         "b29d2c2b91fa9d4e5c659473728c13577e8b1a8cae4447231be31ba382511776",

@@ -1,9 +1,9 @@
 {
   "dashboard-html.sh": "f32811011247b3890313bfb483840fb91e7c8df8765dae51eb4beb518d2efb5d",
   "dashboard-uhttpd": "76f021c43a02eab5bb634b01461370fcb8bfb270b1f14e348e5b57acb43b1d12",
-  "dashboard.sh": "759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68",
-  "dashboard.tar.gz": "f389608359a0b084bf04539a3b68b6c9c6938cea467ab85e9bf012532edb5f9e",
-  "payload.sha256": "6cd155ba94ae4df3f0c17a45cfe4e164218b916f880a7ba64aa6120936424e28",
+  "dashboard.sh": "068a1387467bd399e9a608c59c849188b81c86095b62b8dc59c2abfb5c15298d",
+  "dashboard.tar.gz": "028a32a5a9c8939f14ad32105afd9639a9cce0e2157a766e63552f28d44c0b22",
+  "payload.sha256": "8b0d2d681e89d41f36126b1409b9236d36117ff345fdc8748843eaed8740d0bc",
   "preserve-dashboard-assets.sh": "317dcab04ea9cabf2efc6a56e094efb5058f40d5f11a7eaaae3cece1f1e9080c",
   "start-dashboard.sh": "ebd1e6d97b7722c73c4b169904d407ad080d0a91c6cc829a232ee02ee28ed730",
   "stop-owned-listener.sh": "58b376f4fed219a5d2ecdf571dbe8b1525859faaad7ef61484204ba0281d50c7",

@@ -9,6 +9,7 @@ import re
 import shutil
 import tarfile
 import subprocess
+import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,6 +235,8 @@ for name in [f'MacIMEI/dist/ZTE-U60Pro-Manager-{VERSION}-arm64.zip',
     if not (ROOT / name).is_file():
         raise SystemExit('Missing verified build: ' + name)
 
+# Reject stale embedded source even when the binary and resource pins agree.
+subprocess.run([sys.executable, '-B', str(ROOT/'tools/esim-app/verify_public_release.py')], cwd=ROOT, check=True)
 controller_metadata = vpnctl_metadata(ROOT)
 build_source_identity = desktop_build_identity(ROOT, VERSION, controller_metadata)
 support_paths = support_dependency_paths(ROOT)

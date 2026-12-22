@@ -439,7 +439,7 @@ def capabilities():
         ("launcher", "prerequisites_met", "verified"),
         ("esim", "unknown", "card_check"),
     ])
-    return {"schema": 1, "scope": "agent", "agent_version": "2.13.0-preview.2",
+    return {"schema": 1, "scope": "agent", "agent_version": "2.13.0",
             "features": [{"id": key, "state": state, "reason": reason}
                          for key, state, reason in findings]}
 

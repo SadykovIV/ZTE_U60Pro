@@ -4,7 +4,7 @@ namespace ZteImeiStudio.Windows.Features;
 
 public sealed partial class DeviceFeatureService
 {
-    private const string DashboardInstallerHash = "759c7188d9e5ef0d21638593459273e36cb2e121701b9f57a5d716a5c691ab68";
+    private const string DashboardInstallerHash = "068a1387467bd399e9a608c59c849188b81c86095b62b8dc59c2abfb5c15298d";
     private static readonly string[] DashboardInstallNames = ["dashboard.sh", "dashboard.tar.gz", "dashboard-uhttpd", "start-dashboard.sh", "dashboard-html.sh", "stop-owned-listener.sh", "update-rc-local.sh", "preserve-dashboard-assets.sh", "payload.sha256"];
 
     // A previous setup owns its journal. Only an independently confirmed,

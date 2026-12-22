@@ -17,8 +17,8 @@ LPAC = ROOT / 'third_party/lpac'
 LPAC_VERSION_HEADER = 'third_party/lpac/src/version.h'
 CERT = ROOT / 'tools/removable-euicc/certs/gsma-rsp-roots.pem'
 CERT_SHA = '7364a2ac4d2b5f77c1b83ee7e1c535e8fc806c67ee42e73ad97c35464d203477'
-BASELINE_REF = '8ce1a853b7ddaafbc84e4227a37dab077e7989f4'
-BASELINE_DEPENDENCIES_SHA = '0337b3e6e9f2b4715554e3574f5e1a758ebeedc069a84606ee61b681892e8b4c'
+BASELINE_REF = 'cd82593a8ea12d08ee3d54bfd34c358bda86850a'
+BASELINE_DEPENDENCIES_SHA = 'a2ac03524dcc91a35749e25f134def0d79223e29d9d38527afcd42a240f58e96'
 
 
 def sha(data):
@@ -35,15 +35,11 @@ def agent_version(root):
 
 
 def baseline_dependencies():
-    """Keep the pinned bootstrap manifest, also when rebuilding an extracted archive."""
+    """Never substitute a historical manifest for the current build input."""
     current = (ROOT / 'tools/dependencies.json').read_bytes()
-    if sha(current) == BASELINE_DEPENDENCIES_SHA:
-        return current
-    result = subprocess.run(['git', 'show', BASELINE_REF + ':tools/dependencies.json'],
-                            cwd=ROOT, check=True, capture_output=True)
-    if sha(result.stdout) != BASELINE_DEPENDENCIES_SHA:
-        raise SystemExit('Baseline dependency snapshot identity mismatch')
-    return result.stdout
+    if sha(current) != BASELINE_DEPENDENCIES_SHA:
+        raise SystemExit('Current dependency manifest differs from the verified pin')
+    return current
 
 
 def lpac_version_header(root):

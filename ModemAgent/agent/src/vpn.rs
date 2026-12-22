@@ -11,7 +11,7 @@ use std::{
 };
 const HELPER: &str = "/data/zte-vpn/vpnctl";
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
-const HELPER_SHA: &str = "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244";
+const HELPER_SHA: &str = "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618";
 
 // Keep reviewed controllers usable when only the agent is updated. The build
 // retains the previous source pin here; no device-provided hash is accepted.
@@ -39,6 +39,7 @@ const PREVIOUS_HELPER_SHAS: &[&str] = &[
     "dbe5027504366f24bf9da3e3fc7605027aae375018a365d17645c239d096ab31",
     "b29d2c2b91fa9d4e5c659473728c13577e8b1a8cae4447231be31ba382511776",
     "fb6a965a016953e6b0be10983045f9c1df1dc80a3cc19a69db8e0311728919e7",
+    "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244",
 ];
 fn supported_helper(hash: &str) -> bool {
     hash == HELPER_SHA || PREVIOUS_HELPER_SHAS.contains(&hash)
