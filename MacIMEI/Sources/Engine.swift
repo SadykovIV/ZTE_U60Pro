@@ -340,14 +340,17 @@ final class ModemEngine: @unchecked Sendable {
         _ = try? transport.run("ubus call zwrt_mc.device.manager device_reboot '{\"moduleName\":\"web\"}'", input: nil, timeout: 15)
         let deadline = Date().addingTimeInterval(240)
         var lastAnnouncement = Date.distantPast
+        var candidateBoot: String?
         while Date() < deadline {
             Thread.sleep(forTimeInterval: 3)
             if Date().timeIntervalSince(lastAnnouncement) > 20 { update("Модем перезагружается; ожидаю SSH…", 0.6); lastAnnouncement = Date() }
-            if let (id, newBoot) = try? imeiIdentity(), newBoot != boot {
-                try require(id == expected, "После перезагрузки подключён другой модем")
-                remoteLockToken = nil
-                try acquireRemoteLock(); return newBoot
-            }
+            guard let (id, newBoot) = try? imeiIdentity() else { candidateBoot = nil; continue }
+            try require(id == expected, "После перезагрузки подключён другой модем")
+            guard newBoot != boot else { candidateBoot = nil; continue }
+            guard newBoot == candidateBoot else { candidateBoot = newBoot; continue }
+            remoteLockToken = nil
+            try acquireRemoteLock()
+            return newBoot
         }
         throw IMEIError.message("Перезагрузка пока не подтверждена. Дождитесь подключения и нажмите «Продолжить»; повторная запись не запускается автоматически.")
     }

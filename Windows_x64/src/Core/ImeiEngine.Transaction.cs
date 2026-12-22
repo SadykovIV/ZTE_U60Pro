@@ -321,15 +321,19 @@ public sealed partial class ImeiEngine
         catch when (!ct.IsCancellationRequested) { }
 
         var deadline = DateTimeOffset.UtcNow.AddMinutes(4);
+        string? candidateBoot = null;
         while (DateTimeOffset.UtcNow < deadline)
         {
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
             DeviceIdentity? current;
             try { current = await IdentityForWriteAsync(ct); }
-            catch when (!ct.IsCancellationRequested) { continue; }
-            if (current.BootId == priorBoot) continue;
+            catch when (!ct.IsCancellationRequested) { candidateBoot = null; continue; }
             if (!SameDevice(current, expected))
                 throw new InvalidDataException("После перезагрузки подключён другой модем.");
+            // A transient first SSH response is insufficient. Verify the same
+            // device and new boot twice before reacquiring our own lock.
+            if (current.BootId == priorBoot) { candidateBoot = null; continue; }
+            if (candidateBoot != current.BootId) { candidateBoot = current.BootId; continue; }
             if (lockToken is not { } token) throw new InvalidOperationException("Утерян токен блокировки IMEI.");
             await AcquireRemoteToken(token, ct);
             return current;

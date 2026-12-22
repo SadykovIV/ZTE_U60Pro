@@ -52,9 +52,11 @@ static async Task ApplyAndRestore(string root)
 {
     var (engine, modem, storage) = Make(root);
     var original = modem.Imeis();
+    modem.InterruptBootProbe = true;
     var first = Imei(200); var second = ImeiCodec.Second(first);
     var result = await engine.ApplyAsync(first, second);
     Assert(result.Imeis.SequenceEqual([first, second]), "write result");
+    Assert(modem.FirstBootProbesAtLock == 4, "failed probe must restart the two-success boot check");
     Assert(modem.Config.SequenceEqual(modem.OriginalConfig), "original config restored");
     Assert(!engine.HasPendingTransaction, "write journal removed");
     var backup = Directory.GetDirectories(Path.Combine(storage, "Backups", "IMEI")).Single();
@@ -320,6 +322,9 @@ namespace ZteImeiStudio.Transport
         public string? Owner { get; set; }
         public bool NormalizeConfig { get; set; }
         public int Reboots { get; private set; }
+        public bool InterruptBootProbe { get; set; }
+        private int bootProbes;
+        public int FirstBootProbesAtLock { get; private set; }
         public TaskCompletionSource<RemoteResult>? HoldSnapshot { get; set; }
         public TaskCompletionSource SnapshotEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private byte[]? _plan;
@@ -354,14 +359,19 @@ namespace ZteImeiStudio.Transport
         public Task<RemoteResult> RunAsync(string command, byte[]? stdin = null, TimeSpan? timeout = null, CancellationToken ct = default)
         {
             if (command == AccessIdentity.Command || command.StartsWith("sha256sum /firmware/image/modem.b16", StringComparison.Ordinal))
+            {
+                if (InterruptBootProbe && Reboots == 1 && ++bootProbes == 2)
+                    throw new IOException("Synthetic transient SSH failure");
                 return Output(($"{(MissingFirmware ? "absent" : _unreviewed ? new string('0', 64) : Firmware)}  /firmware/image/modem.b16\n" +
                     $"{(_unreviewedRouter ? new string('0', 64) : ImeiEngine.RouterHash)}  /usr/bin/diag-router\n{Cid}\n{_boot}\n"));
+            }
             if (command == "sha256sum /usr/bin/diag-router")
                 return Output($"{(_unreviewedRouter ? new string('0', 64) : ImeiEngine.RouterHash)}  /usr/bin/diag-router\n");
             if (command.StartsWith("umask 077; if mkdir /tmp/zte-imei-app.lock", StringComparison.Ordinal))
             {
                 var token = Regex.Match(command, "printf '%s' '([^']+)'").Groups[1].Value;
                 if (Owner is not null && Owner != token) return Task.FromResult(new RemoteResult(73, [], []));
+                if (Reboots == 1 && FirstBootProbesAtLock == 0) FirstBootProbesAtLock = bootProbes;
                 Owner = token; return Output("");
             }
             if (command.StartsWith("test \"$(cat /tmp/zte-imei-app.lock/owner", StringComparison.Ordinal))
