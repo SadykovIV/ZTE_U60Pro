@@ -11,6 +11,141 @@ add4() { table=$1; chain=$2; shift 2; ipt -t "$table" -C "$chain" "$@" 2>/dev/nu
 add6() { chain=$1; shift; ip6 -C "$chain" "$@" 2>/dev/null || ip6 -A "$chain" "$@"; }
 hook4() { table=$1; chain=$2; target=$3; ipt -t "$table" -C "$chain" -j "$target" 2>/dev/null || ipt -t "$table" -I "$chain" 1 -j "$target"; }
 hook6() { ip6 -C "$1" -j "$2" 2>/dev/null || ip6 -I "$1" 1 -j "$2"; }
+# ebtables 2.0.10 prints a trailing space on rules. A firmware reload can empty
+# a user chain while retaining its name and jump. Compare the actual rules.
+eb_snapshot() {
+    raw=$(ebtables -L --Lx) || return 1
+    eb_rules=$(printf '%s\n' "$raw" | sed 's/^ebtables -t filter //;s/[[:space:]]*$//')
+}
+eb_has() { printf '%s\n' "$eb_rules" | grep -Fqx -- "$1"; }
+eb_chain() {
+    local name="$1" policy="$2" desired="$3" existing index old_count
+    eb_has "-N $name" || ebtables -N "$name" || return 1
+    # ACCEPT is the old ebtables default, including on an empty owned chain.
+    eb_has "-P $name $policy" || ebtables -P "$name" "$policy" || return 1
+    existing=$(printf '%s\n' "$eb_rules" | sed -n "s/^-A $name //p")
+    [ "$existing" != "$desired" ] || return 0
+    old_count=$(printf '%s\n' "$existing" | awk 'NF{n++} END{print n+0}')
+    index=1
+    while IFS= read -r rule; do
+        [ -n "$rule" ] || continue
+        # The only words in these lists are fixed interfaces and rules below.
+        ebtables -I "$name" "$index" $rule || return 1
+        index=$((index+1))
+    done <<RULES
+$desired
+RULES
+    while [ "$old_count" -gt 0 ]; do
+        ebtables -D "$name" "$index" || return 1
+        old_count=$((old_count-1))
+    done
+}
+eb_hook() {
+    local chain="$1" count
+    shift
+    count=$(printf '%s\n' "$eb_rules" | grep -Fxc -- "-A $chain $*" || :)
+    if [ "$count" -eq 0 ]; then ebtables -I "$chain" 1 "$@" || return 1; fi
+    while [ "$count" -gt 1 ]; do ebtables -D "$chain" "$@" || return 1; count=$((count-1)); done
+}
+wifi_l2() {
+    eb_chain ZVPN_L2IN RETURN '-p IPv6 -i wlan1 -j DROP
+-i wlan1 --logical-in br-vpn -j RETURN
+-i wlan1 -j DROP
+-p IPv6 -i wlan3 -j DROP
+-i wlan3 --logical-in br-vpn -j RETURN
+-i wlan3 -j DROP' || return 1
+    eb_chain ZVPN_L2FW RETURN '-i wlan1 -j DROP
+-o wlan1 -j DROP
+-i wlan3 -j DROP
+-o wlan3 -j DROP' || return 1
+    eb_chain ZVPN_L2OUT RETURN '-p IPv6 -o wlan1 -j DROP
+-p IPv6 -o wlan3 -j DROP' || return 1
+    eb_hook INPUT -j ZVPN_L2IN && eb_hook FORWARD -j ZVPN_L2FW && eb_hook OUTPUT -j ZVPN_L2OUT
+}
+
+# A bare USB port has a vendor link-local address. Guard it even while netifd
+# detaches/re-creates the bridge. Bridged traffic uses the existing VPN policy.
+cable_fence() {
+    local in_rules='' out_rules='' dev
+    if [ "$1" = ready ]; then
+        in_rules='-p IPv4 --logical-in br-vpn -j RETURN
+-p ARP --logical-in br-vpn -j RETURN'
+        out_rules='-p IPv4 --logical-out br-vpn -j RETURN
+-p ARP --logical-out br-vpn -j RETURN'
+    fi
+    if ! nft list table inet zte_usb_cable >/dev/null 2>&1; then
+        nft -f - <<'NFT' || return 1
+table inet zte_usb_cable {
+ set ports { type ifname; elements = { "ecm0", "rndis0", "ncm0", "usb0" }; }
+ chain input { type filter hook input priority -20; policy accept; iifname @ports drop; }
+ chain forward { type filter hook forward priority -20; policy accept; iifname @ports drop; oifname @ports drop; }
+ chain output { type filter hook output priority -20; policy accept; oifname @ports drop; }
+}
+NFT
+    fi
+    eb_chain ZUSB_IN DROP "$in_rules" && eb_chain ZUSB_OUT DROP "$out_rules" && eb_chain ZUSB_FW DROP '' || return 1
+    for dev in ecm0 rndis0 ncm0 usb0; do
+        eb_hook INPUT -i "$dev" -j ZUSB_IN && eb_hook OUTPUT -o "$dev" -j ZUSB_OUT &&
+            eb_hook FORWARD -i "$dev" -j ZUSB_FW && eb_hook FORWARD -o "$dev" -j ZUSB_FW || return 1
+    done
+}
+cable_unfence() {
+    local chain dev spec
+    for dev in ecm0 rndis0 ncm0 usb0; do
+        for spec in "INPUT -i $dev -j ZUSB_IN" "OUTPUT -o $dev -j ZUSB_OUT" \
+                    "FORWARD -i $dev -j ZUSB_FW" "FORWARD -o $dev -j ZUSB_FW"; do
+            while eb_has "-A $spec"; do
+                ebtables -D $spec || return 1
+                eb_snapshot || return 1
+            done
+        done
+    done
+    for chain in ZUSB_IN ZUSB_OUT ZUSB_FW; do
+        if eb_has "-N $chain"; then ebtables -F "$chain" && ebtables -X "$chain" || return 1; fi
+    done
+    if nft list table inet zte_usb_cable >/dev/null 2>&1; then nft delete table inet zte_usb_cable || return 1; fi
+}
+cable_move() {
+    local target="$1" dev master
+    dev=$("$ROOT/vpnctl" cable-port) || return 1
+    if [ -z "$dev" ]; then [ "$target" = br-lan ]; return; fi
+    master=$(readlink "/sys/class/net/$dev/master" || :)
+    case "${master##*/}" in "$target") ;; br-lan|br-vpn|'') ip link set dev "$dev" master "$target" || return 1;; *) return 1;; esac
+    [ -d "/sys/class/net/$target/brif/$dev" ]
+}
+cable_hold() {
+    eb_snapshot && cable_fence hold || return 1
+    rm -f "$ROOT/cable-attached"
+}
+cable_main() {
+    eb_snapshot || return 1
+    if [ -e "$ROOT/cable-guest" ]; then
+        cable_fence hold && cable_move br-lan && eb_snapshot || return 1
+    fi
+    cable_unfence || return 1
+    rm -f "$ROOT/cable-attached" "$ROOT/cable-guest"
+}
+cable_attach() {
+    eb_snapshot || return 1
+    if ! "$ROOT/manager.sh" cable-ready >/dev/null 2>&1 || ! nft list table inet zte_vpn_guard >/dev/null 2>&1; then
+        cable_hold || return 1
+        return 1
+    fi
+    # Gate the port before moving it off the stock LAN. In ready mode it can
+    # receive/transmit only IPv4 and ARP on br-vpn. L2 forwarding stays closed.
+    cable_fence ready && cable_move br-vpn || { cable_hold; return 1; }
+    [ -f "$ROOT/cable-attached" ] || : > "$ROOT/cable-attached"
+}
+case "${1:-apply}" in
+ cable-on)
+    # Save intent first so a process interruption or reboot is recoverable.
+    : > "$ROOT/cable-guest"; sync
+    cable_attach || { echo VPN_CABLE_NOT_READY >&2; exit 1; }
+    exit 0;;
+ cable-main) cable_main; exit 0;;
+ cable-hold) [ ! -e "$ROOT/cable-guest" ] || cable_hold; exit 0;;
+esac
+
 remove() {
     [ "${KEEP_GUARD:-0}" = 1 ] || nft delete table inet zte_vpn_guard 2>/dev/null || true
     for spec in 'filter INPUT ZVPN_IN' 'filter FORWARD ZVPN_FW' 'mangle PREROUTING ZVPN_PRE' 'mangle FORWARD ZVPN_PRE' 'nat PREROUTING ZVPN_DNS' 'nat POSTROUTING ZVPN_IKE_NAT'; do
@@ -38,7 +173,10 @@ remove() {
     ip route del default dev zvpn-tun table 19090 2>/dev/null || true
     rm -f "$ROOT/firewall.backend"
 }
-if [ "${1:-apply}" = remove ]; then remove; exit; fi
+if [ "${1:-apply}" = remove ]; then
+    [ ! -e "$ROOT/cable-guest" ] || cable_main
+    remove; exit
+fi
 [ -f "$ROOT/configured" ] || exit 0
 backend=$("$ROOT/vpnctl" backend)
 case "$backend" in mihomo) guard=nft-guard.nft;; ikev2) guard=nft-ikev2-guard.nft;; *) exit 1;; esac
@@ -97,34 +235,17 @@ add6 ZVPN6_FW -o br-vpn -j DROP
 hook6 INPUT ZVPN6_IN
 hook6 FORWARD ZVPN6_FW
 
-# Protect guest ports even if vendor Wi-Fi code unexpectedly bridges them into LAN.
-if ! ebtables -L ZVPN_L2IN >/dev/null 2>&1; then
-    ebtables -N ZVPN_L2IN
-    for iface in wlan1 wlan3; do
-        ebtables -A ZVPN_L2IN -i "$iface" -p IPv6 -j DROP
-        ebtables -A ZVPN_L2IN -i "$iface" --logical-in br-vpn -j RETURN
-        ebtables -A ZVPN_L2IN -i "$iface" -j DROP
-    done
-fi
-if ! ebtables -L ZVPN_L2FW >/dev/null 2>&1; then
-    ebtables -N ZVPN_L2FW
-    for iface in wlan1 wlan3; do
-        ebtables -A ZVPN_L2FW -i "$iface" -j DROP
-        ebtables -A ZVPN_L2FW -o "$iface" -j DROP
-    done
-fi
-if ! ebtables -L ZVPN_L2OUT >/dev/null 2>&1; then
-    ebtables -N ZVPN_L2OUT
-    for iface in wlan1 wlan3; do ebtables -A ZVPN_L2OUT -o "$iface" -p IPv6 -j DROP; done
-fi
-for spec in 'INPUT ZVPN_L2IN' 'FORWARD ZVPN_L2FW' 'OUTPUT ZVPN_L2OUT'; do
-    set -- $spec
-    ebtables -L "$1" | grep -Fqx -- "-j $2" || ebtables -I "$1" 1 -j "$2"
-done
-
+eb_snapshot
+wifi_l2
+reconcile_cable() {
+    if [ -e "$ROOT/cable-guest" ]; then
+        if ! cable_attach; then cable_hold || return 1; fi
+    fi
+}
 if [ "$backend" = ikev2 ]; then
     "$ROOT/ikev2.sh" firewall
     printf '%s\n' "$backend" > "$ROOT/firewall.backend"
+    reconcile_cable
     exit 0
 fi
 
@@ -158,3 +279,4 @@ fi
 ip rule show | grep -q '^19000:.*fwmark 0x40000000/0x40000000.*lookup 19090' ||
     ip rule add priority 19000 fwmark 0x40000000/0x40000000 lookup 19090
 printf '%s\n' "$backend" > "$ROOT/firewall.backend"
+reconcile_cable

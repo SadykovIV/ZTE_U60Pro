@@ -314,7 +314,7 @@ STATE = {
     "ttl": {"schema_version": 2, "state": "configured", "outbound": 64, "inbound_inc": 1, "capability": "supported", "verification": "unverified", "persistence": "boot"},
     "wifi": wifi_defaults(),
     "usb": usb_defaults(),
-    "cable": {"network": "lan", "can_enable": True, "attached": True, "reason": ""},
+    "cable": {"schema_version": 1, "network": "lan", "port": "ecm0", "can_enable": True, "attached": False, "reason": ""},
     "dns": {
         "prefer_dns_manual": "1.1.1.1", "standby_dns_manual": "1.0.0.1",
         "ipv6_wan_prefer_dns_manual": "2606:4700:4700::1111",
@@ -403,6 +403,7 @@ def put_cable(body):
     if not isinstance(body, dict) or set(body) != {"guest"} or not isinstance(body["guest"], bool):
         raise ValueError("VPN_INVALID_REQUEST")
     STATE["cable"]["network"] = "guest" if body["guest"] else "lan"
+    STATE["cable"]["attached"] = body["guest"]
     return STATE["cable"]
 
 
@@ -439,7 +440,7 @@ def capabilities():
         ("launcher", "prerequisites_met", "verified"),
         ("esim", "unknown", "card_check"),
     ])
-    return {"schema": 1, "scope": "agent", "agent_version": "2.13.0",
+    return {"schema": 1, "scope": "agent", "agent_version": "2.14.0",
             "features": [{"id": key, "state": state, "reason": reason}
                          for key, state, reason in findings]}
 

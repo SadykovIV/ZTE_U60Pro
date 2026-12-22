@@ -14,7 +14,7 @@ public sealed partial class DeviceFeatureService
 {
     private static readonly string[] AccessServiceIds = ["stockWeb", "dashboard", "agent", "managementSSH", "userSSH", "adb"];
     private static readonly HashSet<string> ControllableServices = ["dashboard", "agent", "userSSH"];
-    private const string AccessScriptHash = "ffb465f22a35fb21a0090b699e9e6b032cc51be1d3c949163c83f4ac0694d039";
+    private const string AccessScriptHash = "8d595f21f45d7013e55ee35e1f33dfbf89ec8b6cac9817d6e4ccf9a1a4933b49";
 
     private static void ValidateLanAddress(string value)
         => Check(IPAddress.TryParse(value, out var address) && address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address), "Укажите IPv4-адрес модема.");

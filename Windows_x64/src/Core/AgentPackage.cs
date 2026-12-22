@@ -6,8 +6,8 @@ namespace ZteImeiStudio.Windows.Core;
 /// <summary>The same pinned build is installed permanently and used by private desktop RPC.</summary>
 public static class AgentPackage
 {
-    public const string Version = "2.13.0";
-    public const string Sha256 = "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203";
+    public const string Version = "2.14.0";
+    public const string Sha256 = "959f95362b1be7acd931dc3f711a2c1a29d4b8c2bb57b3a2a280e09acb81ce9e";
     // Verified app 1.24.3 build 38 and its preserved source/artifact receipt.
     public const string LegacyCardCheckSha256 = "413ba4b0a07540d6901e87e74c9730196eb3373cf35b8914e31a8194bfe5a839";
     public const string LegacyPublicSha256 = "c50ba6b7ac6f77c581c2b657ba769f976d8d20aca0c6b7d08c9254ef2de9d346";
@@ -22,6 +22,7 @@ public static class AgentPackage
     public const string LegacyLocalEsimRecoverySha256 = "e9f3e2170a7a2fa80a4836fd7d0db92c4aa119b4b8cceaa0907450123de29d19";
     public static string? VersionForHash(string hash) => hash == Sha256 ? Version : hash switch
     {
+        "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203" => "2.13.0",
         "6565d96d14b2e9ae4efa032c776b1ef1f82e1e95704aec3b9d5f6350e045f380" => "2.13.0-preview.2",
         "05a8cb3bef40728c2edbacf12e8dba18231c5585688b525a0197d9dfffb8317a" => "2.12.3",
         "0ba6748ff3cf3c9938b4cad3dc8b3f029a12ca7cd08fd073d1b58712c7a3f49d" => "2.13.0-preview.1",
@@ -81,6 +82,7 @@ public static class AgentPackage
         "66c3fb83f3db5b194a39db563a453d421f6a4f3ccb9228cf360883ce2fed1629",
         "7603050662473543b01e4cf7529e2ff9e29e7cd615ff1af4be67e77c96d593a6",
         "761da4414bce173edd98712d87470069a32d70c53680da61b5a30e26fa7bd012",
+        "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203",
         "7a2d1a517d564a3d66dfe98e6622be6ca2428635aa9cbd83cbf02c179dd7703e",
         "7cdddfbf529a0de70726cafbfacbd56d77286b001feb1efcf123ef323b07d433",
         "8d72032d37fff80195a106b257cc1f72ec76a4085224b0161a4bc81cd0167a4e",

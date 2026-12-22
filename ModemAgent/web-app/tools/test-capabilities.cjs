@@ -16,7 +16,7 @@ function load(name, deps = {}, globals = {}) {
 const ids = load('data/capabilityIds.ts')
 const { parseSnapshot } = load('data/capabilities.ts', { './capabilityIds': ids })
 const fixture = () => ({
-  scope: 'agent', schema: 1, agent_version: '2.13.0',
+  scope: 'agent', schema: 1, agent_version: '2.14.0',
   features: [
     ...['memory', 'battery', 'firmware', 'signal', 'wan', 'thermal']
       .map(id => ({ id, state: 'prerequisites_met', reason: 'observed' })),
@@ -94,7 +94,7 @@ test('B31 telemetry and numeric strings agree with the agent temperature check',
 
 test('USB status preserves guest selection and refuses an ambiguous network', async () => {
   const calls = []
-  let status = { network: 'guest', attached: false, can_enable: false, reason: 'vpn_wait' }
+  let status = { schema_version: 1, port: 'ecm0', network: 'guest', attached: false, can_enable: false, reason: 'vpn_wait' }
   const { api } = load('data/api.ts', { './client': {
     get: async path => { calls.push(path); return status },
   } })
@@ -102,7 +102,15 @@ test('USB status preserves guest selection and refuses an ambiguous network', as
   assert.equal(cable.network, 'guest')
   assert.equal(cable.attached, false)
   assert.deepEqual(calls, ['/api/router/cable'])
-  status = { network: 'invalid', attached: true, can_enable: true }
+  status = { ...status, network: 'lan', attached: false, can_enable: true, reason: '' }
+  assert.equal((await api.cableGet()).can_enable, true)
+  status = { ...status, attached: true }
+  await assert.rejects(api.cableGet(), /Invalid cable status/)
+  status = { ...status, network: 'guest', port: 'eth0' }
+  await assert.rejects(api.cableGet(), /Invalid cable status/)
+  status = { ...status, port: 'ecm0', reason: 'vpn_off' }
+  await assert.rejects(api.cableGet(), /Invalid cable status/)
+  status = { ...status, network: 'invalid', attached: true, can_enable: true }
   await assert.rejects(api.cableGet(), /Invalid cable status/)
   status = { network: 'lan', attached: true, can_enable: 'false' }
   await assert.rejects(api.cableGet(), /Invalid cable status/)

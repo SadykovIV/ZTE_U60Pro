@@ -5,13 +5,13 @@
   "adb-source.properties": "2dccd788c0234d8cf7f7457377e57f57527a86a629c6ed54feb8af0f549dac38",
   "adb-stream.sh": "0692a6b053b7cadae5d4a754684e94062ecaa94067f8f103913c1191e9dc6a1c",
   "adb-toggle.sh": "1ab9a52c4a5bf062e0863dba043e5f5da08d7397dde2d0fb1856e7955eb9e363",
-  "clean-components.sh": "f4992f56de4ec78426c70d10c225cee1abc9f7ad04633a96b45e0aceb2f1b48e",
+  "clean-components.sh": "c3de7d9ef2138f7f2917a34c481425b5b2e926d489b85582a869d1dade75ce7d",
   "dropbear": "e3833acdaa8b11e6150f82a35d3dc53d685561d5504ef337ad4af5e530345378",
   "dropbear-LICENSE.txt": "a99ce657d790b761c132ee7e0de18edb437ae6361e536d991c6a12f36e770445",
   "dropbear-libtomcrypt-LICENSE.txt": "8f196cb13afd271f5e267fd29543fc454596382ad580e7592709492843996ac8",
   "dropbear-libtommath-LICENSE.txt": "2fa64b163659f41965c9815882a8296d3d03ff546b76153e11445f9bdecf955a",
-  "provenance.json": "285c21348548f52dffb6b1b27003eff9aa4c746bf233e06e6dc71cb4229ae794",
+  "provenance.json": "1a51901061b9324c0778c6ba09642c251a393be0101aa61b88135c860ed36087",
   "setup-agent.sh": "221672470ab2ab11bc46c0db342566c5bd6d0ae891102f8e6948389746fa1206",
   "start_zte_imei_studio.sh": "77e72038dba80e4a94f06cceaffb3f387ead79bdee4fc8aab659ed73c097133c",
-  "zte-agent": "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203"
+  "zte-agent": "959f95362b1be7acd931dc3f711a2c1a29d4b8c2bb57b3a2a280e09acb81ce9e"
 }

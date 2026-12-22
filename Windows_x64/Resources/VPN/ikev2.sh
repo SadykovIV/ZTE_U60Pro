@@ -23,7 +23,8 @@ connected() {
     charon_owned && [ -S "$IKE/charon.vici" ] || return 1
     report="$IKE/connected-check.$$"
     "$SWANCTL" --list-sas --ike zte-ikev2 --raw --uri "$URI" > "$report" 2>/dev/null & query=$!
-    (sleep 3; kill -TERM "$query" 2>/dev/null || true) & watchdog=$!
+    # A surviving sleep must not keep the caller's output pipe open.
+    (sleep 3; kill -TERM "$query" 2>/dev/null || true) </dev/null >/dev/null 2>&1 & watchdog=$!
     result=0; wait "$query" || result=1
     kill -TERM "$watchdog" 2>/dev/null || true
     wait "$watchdog" 2>/dev/null || true
@@ -131,12 +132,44 @@ firewall() {
     for proto in tcp udp; do add4 nat ZVPN_DNS -i br-vpn -p "$proto" --dport 53 -j DNAT --to-destination "$dns"; done
     hook4 nat PREROUTING ZVPN_DNS
     add4 nat ZVPN_IKE_NAT -s 192.168.50.0/24 -o zvpn-ipsec -j ZVPN_IKE_SNAT
-    add4 nat ZVPN_IKE_NAT -s 192.168.50.0/24 -o rmnet_data+ -j MASQUERADE
+    public_lte_nat
     hook4 nat POSTROUTING ZVPN_IKE_NAT
     # Clamp only forwarded TCP crossing the owned tunnel.
     add4 mangle ZVPN_PRE -i br-vpn -o zvpn-ipsec -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
     hook4 mangle FORWARD ZVPN_PRE
     routes
+}
+public_lte_nat() {
+    local rules dev fallback stale
+    rules=$(ipt -t nat -S) || return 1
+    dev=$(lte_route | awk '{for(i=1;i<NF;i++)if($i=="dev")print $(i+1)}')
+    fallback=$dev
+    # B31 warns on a second source NAT for the same connection, even if our
+    # rule is placed after fw3. Recognize only unconditional WAN masquerading.
+    if [ -n "$dev" ] && printf '%s\n' "$rules" | awk -v dev="$dev" '
+        {sub(/ -m comment --comment "[^"]*"/,"")}
+        $1=="-A" && $2=="POSTROUTING" && NF==4 && $3=="-j" && $4=="MASQUERADE" {direct=1}
+        $1=="-A" && $2=="POSTROUTING" && NF==6 && $3=="-o" && ($4==dev || $4=="rmnet_data+") && $5=="-j" {
+            if($6=="MASQUERADE")direct=1
+            if($6~/^zone_[[:alnum:]_]+_postrouting$/)wan[$6]=1
+        }
+        $1=="-A" && NF==4 && $3=="-j" && $4=="MASQUERADE" {masq[$2]=1}
+        END{if(direct)exit 0;for(chain in wan)if(chain in masq)exit 0;exit 1}'; then
+        fallback=''
+    fi
+    if [ -n "$fallback" ]; then
+        add4 nat ZVPN_IKE_NAT -s 192.168.50.0/24 -o "$fallback" -j MASQUERADE || return 1
+    fi
+    # Retire only our old wildcard, inactive uplinks and redundant copies.
+    # Install any new fallback first so a PDN change can be retried safely.
+    stale=$(printf '%s\n' "$rules" | awk -v keep="$fallback" '
+        $1=="-A" && $2=="ZVPN_IKE_NAT" && NF==8 && $3=="-s" && $4=="192.168.50.0/24" &&
+        $5=="-o" && $6~/^rmnet_data([0-9]+|\+)$/ && $7=="-j" && $8=="MASQUERADE" {
+            if($6!=keep || kept++)print $6
+        }')
+    for dev in $stale; do
+        ipt -t nat -D ZVPN_IKE_NAT -s 192.168.50.0/24 -o "$dev" -j MASQUERADE || return 1
+    done
 }
 owned_policies() {
     # iproute2 6.3 cannot filter `policy deleteall` by if_id. Delete exact indexes.
@@ -208,6 +241,10 @@ cleanup() {
     rm -f "$IKE/vip" "$IKE/charon.pid" "$IKE/charon.vici" "$IKE/attempt-issued" "$IKE/connected" "$IKE/auth-state" "$IKE/network-owned"
     rm -rf "$IKE/children"
 }
+vici_listening() {
+    # Linux marks a listening AF_UNIX stream with SO_ACCEPTCON in /proc/net/unix.
+    awk -v path="$IKE/charon.vici" '$4=="00010000" && $5=="0001" && $8==path {found=1} END{exit !found}' /proc/net/unix
+}
 run() {
     native_check
     export STRONGSWAN_CONF="$IKE/strongswan.conf"
@@ -217,6 +254,16 @@ run() {
         # overwriting the PID, reloading connections or sending another PUSH.
         daemon=$ike_pid; adopted=1
     else
+        # /data survives reboot. A leftover socket pathname is not a live listener.
+        # Refuse links and foreign files or a socket still registered in the kernel.
+        socket="$IKE/charon.vici"
+        if [ -e "$socket" ] || [ -L "$socket" ]; then
+            [ ! -L "$socket" ] && [ -S "$socket" ] || fail VPN_IKEV2_CONFLICT
+            [ -r /proc/net/unix ] || fail VPN_IKEV2_NOT_READY
+            awk -v path="$socket" '$8==path {in_use=1} END{exit in_use}' /proc/net/unix ||
+                fail VPN_IKEV2_CONFLICT
+            rm -f "$socket" || fail VPN_IKEV2_NOT_READY
+        fi
         "$CHARON" >/dev/null 2>&1 & daemon=$!
         printf '%s\n' "$daemon" > "$IKE/charon.pid"
     fi
@@ -227,7 +274,7 @@ run() {
         exit 1
     fi
     n=0
-    while [ ! -S "$IKE/charon.vici" ]; do
+    while [ ! -S "$IKE/charon.vici" ] || ! vici_listening; do
         kill -0 "$daemon" 2>/dev/null || exit 1
         n=$((n+1)); [ "$n" -lt 20 ] || exit 1
         sleep 1

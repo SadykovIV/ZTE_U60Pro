@@ -7,6 +7,7 @@ import { confirm, toast } from '../../ui/feedback'
 import { VpnProfileDetails, type ProfileDetails } from './VpnProfileDetails'
 import { Ikev2ProfileForm } from './Ikev2ProfileForm'
 import { VpnPresets } from './VpnPresets'
+import CableSection from './CableSection'
 import { vpnErrors } from '../../locales/ru-vpn'
 import { IKEV2_DNS_HINT, IKEV2_ROUTING, activationConfirmed, deletionConfirmed, profileImport, protocolLabel, updateSubscriptionsSequentially, warningText, type ImportSummary, type PresetMode, type PresetPreview, type Status, type Subscription, type SubscriptionUpdate } from './vpnModel'
 
@@ -202,6 +203,8 @@ export default function VpnTab() {
           </div>
         </div>
       </Card>
+      <CableSection key={JSON.stringify([status.enabled, status.core_running, status.active_profile, status.active_preset])}
+        locked={busy} onChanging={value => { changing.current = value; generation.current++; setBusy(value) }} />
       {(Array.isArray(status.presets) || status.preset_error) && <VpnPresets status={status} busy={busy} change={change} previewPreset={previewPreset} />}
       <Card title={t('Profiles on the modem')}>
         {!status.profiles.length && <p className="text-[13px] text-ink2">{t('Import your first VPN profile to begin.')}</p>}

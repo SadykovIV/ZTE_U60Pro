@@ -62,7 +62,7 @@ def main(receipt_name='public-release-verification.json'):
             current_matches+=1
             need(str(ROOT).encode() not in data and str(Path.home()).encode() not in data,'Host path in source archive')
         for name in ['MacIMEI/Sources/VPNSettings.swift','Windows_x64/sync_public_resources.py',
-                     'ModemAgent/vpnctl/src/presets.rs','ModemAgent/web-app/src/features/network/VpnPresets.tsx',
+                     'ModemAgent/vpnctl/src/cable.rs','ModemAgent/vpnctl/src/presets.rs','ModemAgent/web-app/src/features/network/VpnPresets.tsx',
                      'tools/generate_hardware_catalog.py', 'ModemAgent/hardware/catalog.json',
                      'ModemAgent/agent/src/hardware/catalog.rs', 'ModemAgent/agent/src/hardware/mod.rs',
                      'ModemAgent/web-app/src/data/capabilityIds.ts', 'ModemAgent/web-app/src/features/system/CapabilitiesTab.tsx',

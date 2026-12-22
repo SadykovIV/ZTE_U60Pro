@@ -1,5 +1,6 @@
 mod awg;
 mod catalog;
+mod cable;
 mod compatibility;
 mod legacy_runtime;
 mod ikev2;
@@ -174,6 +175,8 @@ fn run(program: &str, args: &[&str], seconds: u64) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 const ERRORS: &[&str] = &[
+    "VPN_CABLE_NOT_READY",
+    "VPN_CABLE_RESTORE_FAILED",
     "VPN_RPC_UNSUPPORTED",
     "VPN_UNSUPPORTED_PLATFORM",
     "VPN_IKEV2_UNAVAILABLE",
@@ -636,7 +639,7 @@ fn status() -> Result<Value> {
     let enabled = configured && network["enabled"] == true && !path("runtime-disabled").exists();
     let subscriptions: Vec<Value> = catalog.subscriptions.iter().map(|s| json!({"id":s["id"],"name":s["name"],"host":s["host"],"updated_at":s["updated_at"],"profile_count":catalog.profiles.iter().filter(|p|p["subscription_id"]==s["id"]).count()})).collect();
     Ok(
-        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":running,"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"presets":preset_rows,"active_preset":store.active,"preset_ping":fresh_ping,"preset_launcher_visible":presets::launcher_visible(),"preset_error":preset_error,"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
+        json!({"schema_version":1,"installed":true,"version":env!("CARGO_PKG_VERSION"),"core_version":if ike_active {"strongSwan"} else {"1.19.31"},"core_available":if ike_active {ike_available} else {path("mihomo").is_file()},"backend":if ike_active {"ikev2"} else {"mihomo"},"ikev2_available":ike_available,"ikev2_connected":ike_connected,"ikev2_state":ike_state,"routing_mode":if ike_active {"private_vpn_public_lte"} else {"vpn"},"configured":configured,"enabled":enabled,"core_running":running,"network_ok":configured&&network["network_ok"]==true,"mesh_conflict":network["mesh"],"ssid":network["ssid"],"ssid_2g":network["ssid_2g"],"ssid_5g":network["ssid_5g"],"main_ssid":network["main_ssid"],"desired_ssid":desired_ssid,"password_mode":password_mode,"wifi_settings_pending":!configured||path("wifi-settings.pending").exists(),"settings_supported":true,"profile_deletion_supported":true,"profiles":list,"cable":cable::snapshot(),"presets":preset_rows,"active_preset":store.active,"preset_ping":fresh_ping,"preset_launcher_visible":presets::launcher_visible(),"preset_error":preset_error,"subscriptions":subscriptions,"active_profile":active,"screen":screen::status(),"recovery_pending":path("transaction").exists()||path(DELETION_PENDING).exists()}),
     )
 }
 /// Preset configs name proxies by profile id so the core can address them.
@@ -701,6 +704,8 @@ fn audit_event(action: &str, id: &str, code: Option<&str>) -> Result<()> {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Status,
+    CableStatus,
+    SetCable { guest: bool },
     Import {
         uri: String,
         name: Option<String>,
@@ -800,6 +805,8 @@ fn dispatch(req: Request) -> Result<Value> {
     result
 }
 fn dispatch_inner(req: Request) -> Result<Value> {
+    if matches!(req, Request::CableStatus) { return cable::status(); }
+    if let Request::SetCable { guest } = req { return cable::set(guest); }
     if matches!(req, Request::Status) {
         return status();
     }
@@ -982,7 +989,7 @@ fn dispatch_inner(req: Request) -> Result<Value> {
         Request::Recover => {
             manager("recover")?;
         }
-        Request::Status
+        Request::Status | Request::CableStatus | Request::SetCable { .. }
         | Request::Details { .. }
         | Request::SubscriptionDetails { .. }
         | Request::ScreenOpen { .. }
@@ -1015,10 +1022,13 @@ fn network_hook(controller: &Path) -> Result<String> {
     let block = format!(
         r#"
     # BEGIN zte-vpn-v1: guard before the existing queued S11 network service.
-    if [ -f /data/zte-vpn/configured ]; then
+    if [ -f /data/zte-vpn/configured ] || [ -f /data/zte-vpn/cable-guest ]; then
         if [ "$(sha256sum /data/zte-vpn/manager.sh 2>/dev/null | awk '{{print $1}}')" = {manager_hash} ] &&
            [ "$(sha256sum /data/zte-vpn/vpnctl 2>/dev/null | awk '{{print $1}}')" = {helper_hash} ] &&
            /bin/sh /data/zte-vpn/manager.sh early; then :; else
+            if [ -f /data/zte-vpn/cable-guest ]; then
+                echo > /sys/kernel/config/usb_gadget/g1/UDC || return 1
+            fi
             uci -q set wireless.guest_2g.disabled=1
             uci -q set wireless.guest_5g.disabled=1
             uci -q commit wireless
@@ -1063,6 +1073,10 @@ fn main() {
             return Err("VPN_ROOT_REQUIRED");
         }
         match std::env::args().nth(1).as_deref() {
+            Some("cable-port") => {
+                println!("{}", cable::port().unwrap_or_default());
+                std::process::exit(0);
+            }
             Some("compatibility") => {
                 let report = compatibility::verify()?;
                 Ok(serde_json::to_value(report).map_err(|_| "VPN_INVALID_STATE")?)

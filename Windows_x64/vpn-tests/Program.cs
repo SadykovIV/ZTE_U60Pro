@@ -94,15 +94,22 @@ try
         if (failed != 0) Environment.ExitCode = 1;
         return;
     }
-    await Test("1.8.1 cable controller supports LAN and cannot be downgraded", async () =>
+    await Test("1.8.1 cable controller supports LAN and can migrate with its layout verified", async () =>
     {
         var shell = new Shell { Helper = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510" };
         var service = Service(shell);
         var status = await service.GetVpnStatusAsync();
         Check(status.HelperReady && status.UsesCableController && status.CableNetwork == "Основная сеть");
         Check(shell.Requests.SequenceEqual(new[] { "status", "cable_status" }));
-        await Rejected(() => service.InstallVpnAsync());
-        Check(shell.Uploads == 0 && shell.Helper == "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510");
+        Check(status.LegacyCableController && status.PresetLauncherVisible == null);
+        await service.InstallVpnAsync();
+        Check(shell.Uploads > 0 && shell.Helper == Shell.CurrentHelper);
+        shell.RequestReply = Shell.Reply(JsonSerializer.Serialize(new { ok = true, data = new { schema_version = 1, configured = true, enabled = true, core_running = true,
+            profiles = Array.Empty<object>(), preset_launcher_visible = true,
+            cable = new { schema_version = 1, network = "guest", port = "ecm0", attached = true, can_enable = true, reason = "" } } }));
+        var combined = await service.GetVpnStatusAsync();
+        Check(combined.HelperReady && !combined.LegacyCableController && combined.PresetLauncherVisible == true
+            && combined.CableNetwork == "Гостевая сеть / VPN");
     });
     await Test("Cable mode does not imply active guest traffic", () =>
     {

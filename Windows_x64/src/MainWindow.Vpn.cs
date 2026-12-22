@@ -38,7 +38,7 @@ public sealed partial class MainWindow
                 if (vpn.CableNetwork is not null) panel.Children.Add(ValueLine("Сеть по USB", vpn.CableNetwork));
                 if (vpn.UsesCableController && !vpn.ComponentsReady) panel.Children.Add(Muted("Контроллер VPN требует проверки"));
             }
-            if (vpn is { ComponentsReady: false, UsesCableController: false })
+            if (vpn is { ComponentsReady: false, LegacyCableController: false } or { ComponentsReady: true, LegacyCableController: true })
                 panel.Children.Add(VpnButton("Установить / обновить", () => ExecuteAsync(ModemOperation.InstallVpn, (string[]?)null), () => VpnConnected && _snapshot?.IsRoot != false, true));
             panel.Children.Add(Muted("Установка добавляет контроллер и ядро VPN. Агент и страницы экрана устанавливаются отдельно в своих разделах."));
         });

@@ -141,7 +141,7 @@ public sealed record VpnPageSnapshot(
     string? CableNetwork = null,
     bool UsesCableController = false,
     bool? NetworkOk = null,
-    bool? PresetLauncherVisible = null);
+    bool? PresetLauncherVisible = null, bool LegacyCableController = false);
 
 public sealed record VpnProfileSnapshot(string Id, string Name, string Transport, bool Active, string Protocol = "vless",
     string? SubscriptionId = null, bool UpdateAvailable = false, bool RemovedFromSubscription = false, IReadOnlyList<string>? Warnings = null);

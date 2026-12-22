@@ -498,7 +498,11 @@ function mapDns(d: Record<string, unknown>): DnsConfig {
 }
 
 function mapCable(d: Record<string, unknown>) {
-  if ((d.network !== 'lan' && d.network !== 'guest') || typeof d.can_enable !== 'boolean' || typeof d.attached !== 'boolean')
+  if (d.schema_version !== 1 || (d.network !== 'lan' && d.network !== 'guest') ||
+      typeof d.can_enable !== 'boolean' || typeof d.attached !== 'boolean' ||
+      typeof d.reason !== 'string' || !['', 'no_port', 'other_bridge', 'vpn_off', 'vpn_wait'].includes(d.reason) ||
+      d.can_enable !== (d.reason === '') || (d.attached && (d.network !== 'guest' || !d.can_enable)) ||
+      (d.reason === 'no_port' ? d.port != null : !['ecm0', 'rndis0', 'ncm0', 'usb0'].includes(String(d.port))))
     throw new Error('Invalid cable status')
   return { network: d.network, can_enable: d.can_enable, attached: d.attached,
     reason: typeof d.reason === 'string' ? d.reason : '', backend: d.backend }

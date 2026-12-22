@@ -1,6 +1,6 @@
 # Подготовка и публикация выпуска
 
-Стабильный выпуск **1.33** содержит сборки macOS и Windows и полный пакет агента 2.13.0. Исходники GitHub упаковывает из тега.
+Комплект **1.34** содержит сборки macOS и Windows и полный пакет агента 2.14.0. Исходники GitHub упаковывает из тега.
 
 1. Согласуйте версии клиентов, агента, заметки выпуска и комплектные хэши.
    Выполните подходящие локальные проверки и полную сборку по `docs/BUILD.md`.
@@ -8,8 +8,8 @@
    Упакуйте в новый пустой каталог:
 
    ```sh
-   python3 tools/package_release.py --apps-and-agent --output-dir release/1.33 --previous-release v1.32.1 --build-source-commit "$(git rev-parse HEAD)"
-   (cd release/1.33 && shasum -a 256 ZTE-* > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+   python3 tools/package_release.py --apps-and-agent --output-dir release/1.34 --previous-release v1.33 --build-source-commit "$(git rev-parse HEAD)"
+   (cd release/1.34 && shasum -a 256 ZTE-* > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
    ```
 
    Упаковщик проверяет исходники, ресурсы и ZIP обеих платформ. Для повторной сборки используются закреплённые зависимости выпуска 1.29.
@@ -21,7 +21,7 @@
    все архивы:
 
    ```sh
-   python3 tools/audit_public.py --artifacts --artifact-dir release/1.33
+   python3 tools/audit_public.py --artifacts --artifact-dir release/1.34
    ```
 
    Аудит исходников использует `git ls-files`: новые файлы должны быть учтены
@@ -32,7 +32,7 @@
    tag конкретного коммита и комплект с краткими заметками RU/EN. При работе
    через `gh release create` используйте `--verify-tag`, `--notes-file` и явный
    список проверенных файлов. Сверьте файлы черновика до публикации.
-   Для стабильной версии 1.33 проверьте, что у черновика снят флаг Pre-release.
+   Перед публикацией проверьте флаг Pre-release. Снимайте его только для стабильного выпуска.
 6. После загрузки сравните удалённые имена, размеры и SHA-256 со сборкой,
    проверьте текст и ссылки на macOS/Windows. Только завершённая публикация
    позволяет обновить указатель Latest. Не перезаписывайте старые комплекты.

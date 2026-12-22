@@ -46,6 +46,7 @@ fail() {
     echo "$1" >&2; exit 1
 }
 suspend_guest() {
+    if [ -e "$ROOT/cable-guest" ]; then "$ROOT/firewall.sh" cable-hold || return 1; fi
     # Runtime failures must not overwrite the user's saved enabled state.
     for dev in wlan1 wlan3; do ip link set "$dev" down 2>/dev/null || true; done
 }
@@ -110,7 +111,14 @@ ipa_flags() {
 ipa_pid() {
     ipacm_pid=
     for entry in /proc/[0-9]*/exe; do
-        # Match the executable itself. ujail may also use ipacm as its process name.
+        # A shell builtin filters hundreds of unrelated processes without forking
+        # readlink for each one during boot. Still verify the executable itself.
+        comm_file=${entry%/exe}/comm
+        if [ -r "$comm_file" ]; then
+            IFS= read -r comm < "$comm_file" 2>/dev/null || continue
+            [ "$comm" = ipacm ] || continue
+        fi
+        # ujail can use ipacm as its process name.
         [ "$(readlink "$entry" 2>/dev/null)" = /usr/bin/ipacm ] || continue
         [ -z "$ipacm_pid" ] || return 1
         candidate=${entry%/exe}; ipacm_pid=${candidate##*/}
@@ -223,6 +231,16 @@ ipa_active() {
     ipa_flags && ipa_pid && [ "$ipa_disabled" = 1 ] &&
     [ "$(cat "$ROOT/ipa-runtime" 2>/dev/null)" = "$(cat /proc/sys/kernel/random/boot_id) $ipacm_pid" ]
 }
+# Both procd workers can arrive here together before the vendor populates UCI.
+ipa_sections_ready() {
+    uci -q get zwrt_router.other >/dev/null && uci -q get zwrt_router.tmp_router >/dev/null
+}
+ipa_worker_prepare() (
+    exec 8> "$ROOT/ipa-worker.lock"
+    flock -x 8 || return 1
+    # A worker ahead of us may already have verified the current boot and PID.
+    ipa_active || ipa_prepare
+)
 configuration_restore() {
     [ -e "$ROOT/backup" ] || [ -L "$ROOT/backup" ] || return 0
     [ ! -e "$ROOT/configured" ] && ipa_private "$ROOT/backup" || return 1
@@ -469,7 +487,33 @@ case "${1:-}" in
     [ ! -f "$ROOT/configured" ] || reload_wifi
     log WIFI_DISABLED
     ;;
+ cable-ready)
+    runtime_wanted && ipa_active || exit 1
+    kind=$(backend)
+    case "$kind" in
+        ikev2) [ -f "$ROOT/ikev2/connected" ] && "$ROOT/ikev2.sh" running &&
+            runtime_process dns "--conf-file=$ROOT/ikev2/dnsmasq.conf" || exit 1;;
+        mihomo) runtime_process core "$CORE" && [ -e /sys/class/net/zvpn-tun ] &&
+            runtime_process dns "--conf-file=$ROOT/dnsmasq.conf" || exit 1;;
+        *) exit 1;;
+    esac
+    ip -o -4 addr show dev br-vpn | grep -q ' inet 192.168.50.1/24 ' || exit 1
+    ;;
+ cable-guest)
+    "$ROOT/manager.sh" cable-ready || fail VPN_CABLE_NOT_READY
+    if [ "$(backend)" = ikev2 ]; then "$ROOT/ikev2.sh" connected || fail VPN_CABLE_NOT_READY; fi
+    "$ROOT/firewall.sh"
+    "$ROOT/firewall.sh" cable-on
+    ;;
+ cable-main) "$ROOT/firewall.sh" cable-main;;
  early)
+    if [ -e "$ROOT/cable-guest" ]; then
+        # This hook runs before netifd can join a USB gadget to the stock LAN.
+        if ! "$ROOT/firewall.sh" cable-hold; then
+            printf '\n' > /sys/kernel/config/usb_gadget/g1/UDC
+            exit 1
+        fi
+    fi
     [ -f "$ROOT/configured" ] || exit 0
     recover
     if ! runtime_wanted; then stop_backend; log BOOT_WIFI_DISABLED; exit 0; fi
@@ -497,9 +541,10 @@ case "${1:-}" in
     ;;
  run-core)
     runtime_wanted || exit 0
+    ipa_sections_ready || exit 1
     "$ROOT/vpnctl" integrity >/dev/null
     [ -s "$ROOT/config.json" ] || exit 1
-    ipa_active || ipa_prepare
+    ipa_active || ipa_worker_prepare
     [ ! -f "$ROOT/core.log" ] || [ "$(wc -c < "$ROOT/core.log")" -lt 1048576 ] || mv "$ROOT/core.log" "$ROOT/core.previous.log"
     echo $$ > $ROOT/core.pid
     rm -f "$ROOT/core.sock"
@@ -531,7 +576,7 @@ case "${1:-}" in
             if [ "$current_backend" = ikev2 ]; then
                 # Repair acceleration policy without restarting authentication
                 # or issuing another MFA PUSH. APs remain down until verified.
-                ipa_prepare
+                if ipa_sections_ready; then ipa_worker_prepare; fi
             elif runtime_process core "$CORE" && [ "$runtime_pid" != "$restart_pid" ] &&
                 [ "$(readlink "/proc/$runtime_pid/exe" 2>/dev/null)" = "$CORE" ]; then
                 if kill -TERM "$runtime_pid"; then restart_pid=$runtime_pid; log IPA_CORE_RESTART; fi

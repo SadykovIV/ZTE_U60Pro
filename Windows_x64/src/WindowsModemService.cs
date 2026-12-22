@@ -582,7 +582,7 @@ public sealed partial class WindowsModemService : IModemService
             status.HelperReady,
             status.Configured, status.Enabled,
             status.CoreRunning, status.Ssid, status.Profiles.Select(profile => profile.Name).ToArray(), active,
-            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State, status.CableNetwork, status.UsesCableController, status.NetworkOk, status.PresetLauncherVisible);
+            status.Profiles.Select(p => new VpnProfileSnapshot(p.Id, p.Name, p.Transport, p.Active, p.Protocol, p.SubscriptionId, p.UpdateAvailable, p.RemovedFromSubscription, p.Warnings)).ToArray(), status.SettingsSupported, status.Subscriptions, status.LastImport, status.Ikev2Connected, status.Ikev2State, status.CableNetwork, status.UsesCableController, status.NetworkOk, status.PresetLauncherVisible, status.LegacyCableController);
     }
     private async Task<IReadOnlyList<ModemAppInfo>> ListApplicationsCoreAsync(CancellationToken ct)
     {

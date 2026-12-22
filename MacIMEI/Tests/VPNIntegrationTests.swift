@@ -86,8 +86,13 @@ private final class IntegrationRemote: RemoteTransport {
         for layout in [true, false] {
             let newer = IntegrationRemote()
             newer.present = true; newer.ready = layout; newer.helperHash = VPNSettingsManager.cableHelperHash
-            try reject(newer)
-            try check(!newer.performed && newer.uploaded.isEmpty, "Attempted downgrade of the cable controller")
+            if layout {
+                try run(newer)
+                try check(newer.performed && newer.helperHash == VPNSettingsManager.helperHash, "USB migration failed")
+            } else {
+                try reject(newer)
+                try check(!newer.performed && newer.uploaded.isEmpty, "Unverified USB layout was modified")
+            }
         }
         func isolated(_ remote: IntegrationRemote) throws {
             try check(!remote.commands.contains { $0.contains("/data/zte-agent") || $0.contains("/data/zte-launcher") || $0.contains("/data/zte-dashboard") }, "VPN installation accessed an optional component")

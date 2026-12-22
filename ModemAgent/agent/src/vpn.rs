@@ -11,7 +11,7 @@ use std::{
 };
 const HELPER: &str = "/data/zte-vpn/vpnctl";
 pub const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
-const HELPER_SHA: &str = "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618";
+const HELPER_SHA: &str = "6a933802323e0d9ac88c1525c5d7bcc5538f5d56bba87f142ce9b528ac636177";
 
 // Keep reviewed controllers usable when only the agent is updated. The build
 // retains the previous source pin here; no device-provided hash is accepted.
@@ -40,6 +40,7 @@ const PREVIOUS_HELPER_SHAS: &[&str] = &[
     "b29d2c2b91fa9d4e5c659473728c13577e8b1a8cae4447231be31ba382511776",
     "fb6a965a016953e6b0be10983045f9c1df1dc80a3cc19a69db8e0311728919e7",
     "bfce3f936a7fa9303cdcc7b7f2312f009a7d99cc2d4d99ed12adad1326743244",
+    "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618",
 ];
 fn supported_helper(hash: &str) -> bool {
     hash == HELPER_SHA || PREVIOUS_HELPER_SHAS.contains(&hash)
@@ -59,7 +60,9 @@ pub(crate) fn component_present() -> Option<bool> {
     }
 }
 
-// Only the independently rebuilt 1.8.1 controller implements the cable API.
+// Before the unified build, 1.8.1 exposed USB and 1.9.0 exposed presets.
+// Authorize the exact capabilities of each binary during a staged upgrade.
+const PRESET_HELPER: &str = "9093baba3b72f62094b298d336806d2b373e9c32431785caeaa089a7ba818618";
 // Metadata and the same bounded file read drive both discovery and dispatch.
 const CABLE_HELPER: &str = "76ea4ee6e471a1db60f5a8ced7f141fae58a63e21f36dae2c4f4bbb940370510";
 
@@ -86,8 +89,8 @@ fn verified_hash() -> Option<String> {
 
 fn supports_action(hash: &str, action: &str) -> bool {
     supported_helper(hash) && match action {
-        "cable_status" | "set_cable" => hash == CABLE_HELPER,
-        name if name.starts_with("preset_") => hash == HELPER_SHA,
+        "cable_status" | "set_cable" => matches!(hash, HELPER_SHA | CABLE_HELPER),
+        name if name.starts_with("preset_") => matches!(hash, HELPER_SHA | PRESET_HELPER),
         _ => true,
     }
 }
@@ -224,7 +227,11 @@ mod tests {
         assert!(public_action("save_ikev2"));
         assert!(supports_action(HELPER_SHA, "preset_ping"));
         assert!(!supports_action(CABLE_HELPER, "preset_ping"));
-        assert!(PREVIOUS_HELPER_SHAS.iter().all(|sha| !supports_action(sha, "preset_save")));
+        assert!(supports_action(PRESET_HELPER, "preset_save"));
+        for hash in PREVIOUS_HELPER_SHAS {
+            assert_eq!(supports_action(hash, "preset_save"), *hash == PRESET_HELPER);
+            assert_eq!(supports_action(hash, "cable_status"), *hash == CABLE_HELPER);
+        }
         assert!(public_action("preset_ping"));
         assert!(public_action("preset_preview"));
         assert!(public_action("preset_launcher"));
@@ -238,7 +245,8 @@ mod tests {
     fn cable_support_depends_on_the_exact_installed_controller() {
         for action in ["set_cable", "cable_status"] {
             assert!(supports_action(CABLE_HELPER, action));
-            assert!(!supports_action(HELPER_SHA, action));
+            assert!(supports_action(HELPER_SHA, action));
+            assert!(!supports_action(PRESET_HELPER, action));
             assert!(!supports_action(&"f".repeat(64), action));
             assert!(!public_action(action));
         }

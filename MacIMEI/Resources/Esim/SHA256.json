@@ -5,9 +5,9 @@
   "LICENSE-libeuicc-LGPL-2.1.txt": "b673293d21e887eaa9b971696b33f0f9141839900c65c83e560afa469d291ba6",
   "LICENSE-lpac-AGPL-3.0.txt": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
   "NOTICE-QMI-ES10.txt": "0a4fbc7c40b920492af75db765de3334d90648f9737046430b289951129b5fe5",
-  "PROVENANCE.json": "0661cadb781d1f63eeed7e04994a0de7db2be486af428d81e88744dd5784d915",
-  "README.md": "e35f9c7417e3d2d60a2117867183b3d4790cb1d105a40773f553f1dcff780866",
-  "eSIM-sources.tar.gz": "7a1f87bb444eaf665e9ad3c00a946754c683ac803682fea64de8aaf3e5be620e",
+  "PROVENANCE.json": "5f6778f9d53dedb4c2dde169d9a7cfc9e49f60d9f5ee8895b2923cf5280f4ef8",
+  "README.md": "c8a6ee91231d9bb3f4e1423745cdc655eeeacd8ee1eba957794e97a452977204",
+  "eSIM-sources.tar.gz": "d50c7aa73a0eac64838a9a3596d89d73bd66ff0fbdaf86598153dd68b098f7d9",
   "gsma-rsp-roots.pem": "7364a2ac4d2b5f77c1b83ee7e1c535e8fc806c67ee42e73ad97c35464d203477",
-  "zte-agent-esim": "775afcaaeadd59e0fa33e8d64a63e16c68c556d0e833e27827bcb74a27ba1203"
+  "zte-agent-esim": "959f95362b1be7acd931dc3f711a2c1a29d4b8c2bb57b3a2a280e09acb81ce9e"
 }

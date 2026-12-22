@@ -3,6 +3,7 @@ from pathlib import Path
 import ipaddress
 import os
 import shlex
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -164,6 +165,7 @@ ip() { case "$*" in '-s -o xfrm policy') :;; *) printf '%s\\n' "$*";; esac; }
         shell = '''
 ROOT=/fixture
 jsonfilter() { printf '10.0.2.1'; }
+lte_route() { printf 'default dev rmnet_data0\n'; }
 fail() { exit 1; }
 ipt() { case " $* " in *' -C '*) return 1;; esac; printf '%s\\n' "$*"; }
 routes() { :; }
@@ -200,6 +202,75 @@ routes() { :; }
         self.assertIn('-j DNAT --to-destination 10.0.2.1',output)
         self.assertNotIn('REDIRECT',output)
         self.assertNotIn(' -F ',output)
+
+    def test_guest_lte_nat_migrates_without_touching_stock_or_private_snat(self):
+        guest = '-A ZVPN_IKE_NAT -s 192.168.50.0/24 -o '
+        def masq(dev):
+            return guest + dev + ' -j MASQUERADE'
+        private = guest + 'zvpn-ipsec -j ZVPN_IKE_SNAT'
+        jump = '-A POSTROUTING -o rmnet_data0 -m comment --comment "!fw3" -j zone_wan_postrouting'
+        stock = '-A zone_wan_postrouting -m comment --comment "!fw3" -j MASQUERADE'
+        shell = '''
+lte_route() { [ -n "$DEV" ] && printf 'default dev %s\\n' "$DEV"; }
+ipt() {
+    [ "$1 $2" = "-t nat" ] || exit 90
+    shift 2; op=$1; shift
+    case "$op" in
+      -S) printf '%s\\n' "$RULES";;
+      -C) printf '%s\\n' "$RULES" | grep -Fxq -- "-A $*";;
+      -A|-D) printf '%s %s\\n' "$op" "$*";;
+      *) exit 91;;
+    esac
+}
+''' + function('add4', 'xfrm_owned') + function('public_lte_nat', 'owned_policies') + '\npublic_lte_nat'
+        def reconcile(rules, dev='rmnet_data0'):
+            commands = subprocess.check_output(['/bin/sh', '-ec', shell], text=True,
+                env=dict(os.environ, DEV=dev, RULES='\n'.join(rules))).splitlines()
+            updated = list(rules)
+            for command in commands:
+                if command.startswith('-D '):
+                    updated.remove('-A ' + command[3:])
+                else:
+                    self.assertTrue(command.startswith('-A '), command)
+                    updated.append(command)
+            return updated, commands
+
+        rules = [private, jump, stock, masq('rmnet_data+'), masq('rmnet_data1')]
+        clean, _ = reconcile(rules)
+        self.assertEqual(clean, [private, jump, stock])
+        self.assertEqual(reconcile(clean), (clean, []))
+        for rule in [masq('rmnet_data0'), masq('rmnet_data+')]:
+            direct = rule.replace('ZVPN_IKE_NAT -s 192.168.50.0/24', 'POSTROUTING')
+            self.assertEqual(reconcile([private, direct, masq('rmnet_data+')])[0], [private, direct])
+        # A source-restricted WAN rule does not cover every guest address.
+        partial = stock.replace('-j MASQUERADE', '-s 192.168.0.0/24 -j MASQUERADE')
+        base = [private, jump, partial]
+        updated, changes = reconcile(base + [masq('rmnet_data+')])
+        self.assertEqual(changes[0], masq('rmnet_data0'))
+        self.assertEqual(updated, base + [masq('rmnet_data0')])
+        self.assertEqual(reconcile(updated + [masq('rmnet_data0')])[0], updated)
+        self.assertEqual(reconcile(updated), (updated, []))
+        self.assertEqual(reconcile(updated, dev='')[0], base)
+        self.assertEqual(reconcile(clean, dev='rmnet_data1')[0], clean + [masq('rmnet_data1')])
+        self.assertEqual(reconcile(clean + [masq('rmnet_data0')])[0], clean)
+
+    def test_connected_query_releases_pipe_promptly_and_still_times_out(self):
+        with tempfile.TemporaryDirectory() as temp, socket.socket(socket.AF_UNIX) as listener:
+            root = Path(temp)
+            listener.bind(str(root/'charon.vici'))
+            probe = root/'swanctl'
+            shell = '''IKE=$1; SWANCTL=$IKE/swanctl; URI=unused
+charon_owned() { return 0; }
+''' + function('connected','native_check') + '\nconnected'
+            probe.write_text("#!/bin/sh\necho 'zte-private state=INSTALLED'\n")
+            probe.chmod(0o700)
+            args = ['/bin/sh', '-ec', shell, 'test', temp]
+            ok = subprocess.run(args, capture_output=True, timeout=2)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            probe.write_text('#!/bin/sh\nexec sleep 12\n')
+            stalled = subprocess.run(args, capture_output=True, timeout=6)
+            self.assertNotEqual(stalled.returncode, 0)
+            self.assertFalse(list(root.glob('connected-check.*')))
 
 
 class UpdownTests(unittest.TestCase):
@@ -296,10 +367,34 @@ routes() { :; }
             self.assertNotEqual(call('up-host','10.0.0.0/8','10.1.1.1;touch').returncode,0)
             self.assertEqual((root/'calls').read_text(),before)
 
+    def test_reboot_only_removes_stale_vici_socket(self):
+        import socket
+        body=SOURCE[SOURCE.index('vici_listening() {'):SOURCE.index('\ncase "${1:-}"')]
+        with tempfile.TemporaryDirectory(prefix='zte-vici-') as temp:
+            root=Path(temp); sock=root/'charon.vici'; table=root/'unix'
+            daemon=root/'charon'; daemon.write_text('#!/bin/sh\ntouch "$IKE/launched"\n');daemon.chmod(0o700)
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+                listener.bind(str(sock))
+            shell='''set -eu
+export IKE="$1";CHARON="$IKE/charon";SWANCTL=/do-not-use;URI=fixture
+native_check() { :; }
+charon_owned() { return 1; }
+fail() { echo "$1";exit 1; }
+'''+body.replace('/proc/net/unix',str(table))+'\nrun\n'
+            def launch():
+                return subprocess.run(['/bin/sh','-c',shell,'test',temp],text=True,capture_output=True,timeout=4)
+            table.write_text('0: 1 0 00010000 0001 01 123 '+str(sock)+'\n')
+            self.assertIn('VPN_IKEV2_CONFLICT',launch().stdout)
+            self.assertTrue(sock.is_socket());self.assertFalse((root/'launched').exists())
+            table.write_text('')
+            self.assertNotEqual(launch().returncode,0)
+            self.assertTrue((root/'launched').exists());self.assertFalse(sock.exists())
+
     def test_push_authentication_has_no_automatic_retry(self):
         body=SOURCE[SOURCE.index('run() {'):SOURCE.index('\ncase "${1:-}"')]
         # The sandbox forbids creating sockets. Represent daemon socket presence
         # with a file while executing the actual initiation/respawn control flow.
+        body=body.replace('if [ -e "$socket" ] || [ -L "$socket" ]; then','if false; then')  # ordinary fixture file, no kernel socket
         body=body.replace('[ ! -S "$IKE/charon.vici" ]','[ ! -f "$IKE/charon.vici" ]')
         with tempfile.TemporaryDirectory(prefix='ike-push-') as temp:
             root=Path(temp)
@@ -309,6 +404,7 @@ routes() { :; }
             shell='''set -eu
 IKE="$1";CHARON="$IKE/charon";SWANCTL="$IKE/swanctl";URI=fixture
 native_check() { :; }
+vici_listening() { return 0; }
 charon_owned() { return 1; }
 fail() { exit 1; }
 sleep() { kill -TERM "$daemon" 2>/dev/null || true; command sleep 0.05; }

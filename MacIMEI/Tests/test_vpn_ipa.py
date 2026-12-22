@@ -90,6 +90,7 @@ class IPATests(unittest.TestCase):
         self.write('data/zte-vpn/configure.lua',self.remap((VPN/'configure.lua').read_text()))
         self.script=self.write('manager.sh',self.remap((VPN/'manager.sh').read_text()).replace('kill -USR','ipa_signal -USR').replace('kill -TERM','core_signal -TERM'))
         self.command('uci',UCI,python=True)
+        self.command('flock','import fcntl,sys;fcntl.flock(int(sys.argv[2]),fcntl.LOCK_EX)',python=True)
         self.command('stat',r'''case "$2" in %u) echo 0;; %u:%a) printf '0:'; /usr/bin/stat -f %Lp "$3";; *) exit 90;; esac''')
         self.command('sha256sum',r'''case "$1" in
  */firmware/image/modem.b16) printf '%s  %s\n' "$TEST_FIRMWARE" "$1";;
@@ -215,6 +216,21 @@ echo hooked-network-init > "$FIXTURE/etc/init.d/network"
                 self.assertFalse((self.base/'wifi').exists(),'Boot must not commit a disabled Wi-Fi selection')
                 self.assertEqual(self.signals(),[],'Early boot must not signal an unstable IPA daemon')
                 self.assertEqual((self.base/'etc/config/zwrt_router').read_bytes(),self.original)
+    def test_boot_waits_for_vendor_uci_before_preparing_ipa(self):
+        self.ok(self.invoke())
+        self.write('wireless-disabled','0')
+        self.write('proc/sys/kernel/random/boot_id','next-boot')
+        self.write('data/zte-vpn/mihomo','#!/bin/sh\necho started > "$FIXTURE/core-started"\n',0o700)
+        self.router=self.state()
+        del self.router['tmp_router']
+        self.save_router()
+        signals=self.signals()
+        self.assertNotEqual(self.invoke('run-core').returncode,0)
+        self.assertEqual(self.signals(),signals)
+        self.assertFalse((self.base/'core-started').exists())
+        self.router['tmp_router']='tmp_router'
+        self.save_router()
+        self.ok(self.invoke('run-core'))
     def test_boot_signal_failure_respawns_without_erasing_enabled_selection(self):
         self.write('wireless-disabled','0')
         self.write('data/zte-vpn/mihomo','#!/bin/sh\necho started > "$FIXTURE/core-started"\n',0o700)

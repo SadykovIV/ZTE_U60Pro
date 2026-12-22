@@ -2,7 +2,7 @@ import Foundation
 
 /// A LAN cable is never "attached" to the guest bridge. That flag is
 /// meaningful only when the controller has selected the guest network.
-enum VPNCableState: String, Sendable {
+enum VPNCableState: String, Decodable, Sendable {
     case main = "Основная сеть"
     case guest = "Гостевая сеть / VPN"
     case blocked = "Гостевая сеть выбрана. Трафик USB заблокирован до готовности VPN."

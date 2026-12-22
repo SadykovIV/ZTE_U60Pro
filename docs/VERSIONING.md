@@ -1,6 +1,6 @@
 # Release numbering
 
-Stable **1.33** uses macOS build **84**, Windows FileVersion **1.33.0.0**, Agent **2.13.0** and VPN controller **1.9.0**. Manager preserves the verified 1.8.1 controller for USB network selection.
+Manager **1.34** uses macOS build **85**, Windows FileVersion **1.34.0.0**, Agent **2.14.0** and VPN controller **1.10.0**.
 
 Substantial changes advance the second number; small fixes add a patch number.
 macOS and Windows use the same public release version. Their internal build
@@ -14,4 +14,4 @@ separately. The historical local 1.28 hardware report remains a dated prior run.
 
 ## Нумерация выпусков
 
-Стабильный выпуск **1.33** включает macOS build **84**, Windows **1.33.0.0**, агент **2.13.0** и контроллер VPN **1.9.0**. Проверенная версия 1.8.1 сохраняется для выбора сети USB.
+В комплект **1.34** входят macOS build **85**, Windows **1.34.0.0**, агент **2.14.0** и контроллер VPN **1.10.0**.

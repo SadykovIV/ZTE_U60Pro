@@ -65,7 +65,7 @@ if [ -e "$base/lock" ] || [ -L "$base/lock" ]; then
 fi
 for file in dashboard.tar.gz dashboard-uhttpd start-dashboard.sh dashboard-html.sh stop-owned-listener.sh update-rc-local.sh preserve-dashboard-assets.sh payload.sha256; do plain "$stage/$file"; done
 # Updated and pinned by the release packager.
-payload_sha=8b0d2d681e89d41f36126b1409b9236d36117ff345fdc8748843eaed8740d0bc
+payload_sha=58f46d6824be5e48988c9ddf2e5ce495dd6abb0fc7d048867b7d5f1e3c8752d3
 [ "$(hash "$stage/payload.sha256")" = "$payload_sha" ]
 (cd "$stage" && sha256sum -c payload.sha256 >/dev/null)
 plain /etc/rc.local && sh -n /etc/rc.local || exit 1

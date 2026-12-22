@@ -89,6 +89,7 @@ test('shared profile list enables applying pending active updates and shows subs
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
       if (name === './VpnPresets') return { VpnPresets: () => null }
+      if (name === './CableSection') return { __esModule: true, default: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_UNSUPPORTED_PROTOCOL: 'Unsupported protocol' } }
       return require(name)
@@ -178,6 +179,7 @@ for (const finalStatusFails of [false, true]) test(`update-all button preserves 
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: () => null }
       if (name === './VpnPresets') return { VpnPresets: () => null }
+      if (name === './CableSection') return { __esModule: true, default: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: { VPN_SUBSCRIPTION_FETCH: 'Could not download the subscription.' } }
       return require(name)
@@ -348,6 +350,7 @@ test('active IKEv2 profiles allow explicit reconnect for MFA and editing uses th
       if (name === './VpnProfileDetails') return exportsObject
       if (name === './Ikev2ProfileForm') return { Ikev2ProfileForm: Form }
       if (name === './VpnPresets') return { VpnPresets: () => null }
+      if (name === './CableSection') return { __esModule: true, default: () => null }
       if (name === './vpnModel') return model
       if (name === '../../locales/ru-vpn') return { vpnErrors: {} }
       return require(name)

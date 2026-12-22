@@ -423,13 +423,18 @@ private final class Fixture {
             let f = try Fixture()
             f.remote.installedHelperHash = VPNSettingsManager.cableHelperHash
             let checkup = try f.manager.inspect()
-            try check(checkup.helperReady && !checkup.canInstallController && checkup.cable == .main, "Cable controller misidentified")
+            try check(checkup.helperReady && checkup.canInstallController && checkup.cable == .main, "Cable controller misidentified")
             try check(f.remote.requests.compactMap { $0["action"] as? String } == ["status","cable_status"], "Unexpected commands")
             f.remote.helperLayoutReady = false
             let damaged = try f.manager.inspect()
             try check(!damaged.helperReady && !damaged.canInstallController, "Broken layout must not trigger downgrade")
             f.remote.installedHelperHash = VPNSettingsManager.helperHash
-            try rejects { _ = try f.manager.request(["action":"cable_status"]) }
+            f.remote.helperLayoutReady = true
+            f.remote.payload["cable"] = ["schema_version":1,"network":"lan","port":"ecm0","attached":false,"can_enable":true,"reason":""]
+            f.remote.payload["preset_launcher_visible"] = true
+            let combined = try f.manager.inspect()
+            try check(combined.helperReady && !combined.canInstallController && combined.cable == .main
+                && combined.status.presetLauncherVisible == true, "Combined controller lost a capability")
         }
         try test("USB mode rejects incompatible or ambiguous responses") {
             var r: [String: Any] = ["schema_version":1,"network":"guest","port":"ecm0","attached":false,"can_enable":false,"reason":"vpn_wait"]
