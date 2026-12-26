@@ -137,10 +137,10 @@ private final class Fixture {
         engine = try ModemEngine(root: root, resources: root, connection: Connection(host: "192.0.2.1", port: "2222", keyPath: key.path, knownHostsPath: hosts.path), transport: ssh)
     }
     deinit { try? FileManager.default.removeItem(at: root) }
-    func router(expected: Identity? = nil, expectedWeb: WebIdentity? = nil, expectedIMEI: String? = nil, webPassword: String = "WEB-SECRET", agentPassword: String = "AGENT-SECRET") throws -> ConnectionRouter {
+    func router(expected: Identity? = nil, expectedWeb: WebIdentity? = nil, expectedIMEI: String? = nil, webPassword: String = "WEB-SECRET", agentPassword: String = "AGENT-SECRET", forSetup: Bool = false) throws -> ConnectionRouter {
         try ConnectionRouter(engine: engine, expectedIdentity: expected, expectedWebIdentity: expectedWeb, expectedIMEI: expectedIMEI, webPassword: webPassword, agentPassword: agentPassword, ssh: ssh,
                              adb: ADBClient(binary: URL(fileURLWithPath: "/fixture/adb"), runner: adb),
-                             web: ModemWebClient(host: "192.0.2.1", transport: web), agent: AgentAccessClient(host: "192.0.2.1", transport: agent))
+                             web: ModemWebClient(host: "192.0.2.1", transport: web), agent: AgentAccessClient(host: "192.0.2.1", transport: agent), forSetup: forSetup)
     }
 }
 
@@ -503,6 +503,18 @@ private final class Fixture {
                 try check(result.session == nil && result.statuses.first { $0.mode == .adb }?.message.contains(deviceState) == true, "ADB transport state was hidden")
                 try check(f.adb.calls == [["devices", "-l"]] && f.web.calls.isEmpty && f.agent.calls.isEmpty, "Unavailable manual ADB fell back or ran shell")
             }
+        }
+        try test("Setup alone rechecks a single offline interface without any shell access") {
+            let f = try Fixture(); f.adb.deviceState = "offline"
+            let result = try f.router(forSetup: true).select(mode: .adb)
+            try check(result.session == nil && result.statuses.first { $0.mode == .adb }?.usbIssue == .offline &&
+                      f.adb.calls == Array(repeating: ["devices", "-l"], count: 2), "Wrong offline retry")
+        }
+        try test("Setup refuses two USB devices even with a known modem") {
+            let f = try Fixture(); f.adb.serials = ["USB-A","USB-B"]
+            let result = try f.router(expected: Identity(cid: cid, firmwareHash: firmware), forSetup: true).select(mode: .adb)
+            try check(result.session == nil && result.statuses.first { $0.mode == .adb }?.usbIssue == .multiple &&
+                      f.adb.calls == [["devices","-l"]], "Ambiguous setup touched a device")
         }
         try test("Default discovery is SSH and USB availability without Web or agent login") {
             let f = try Fixture(); f.ssh.status = 0

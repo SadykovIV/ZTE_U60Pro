@@ -10,6 +10,22 @@ public sealed record AdbDeviceState(string Serial, string State, string? UsbDesc
 public sealed record AdbUsbInventory(IReadOnlyList<AdbDevice> ReadyDevices,
     IReadOnlyList<AdbDeviceState> ObservedDevices)
 {
+    internal enum SetupIssue { Offline, Authorization, Permissions, Multiple, Unverified }
+    internal SetupIssue? SetupProblem => ObservedDevices.Count switch
+    {
+        > 1 => SetupIssue.Multiple,
+        0 when ReadyDevices.Count == 0 => null,
+        1 => ObservedDevices[0].State switch
+        {
+            "offline" => SetupIssue.Offline,
+            "unauthorized" => SetupIssue.Authorization,
+            "no permissions" => SetupIssue.Permissions,
+            "device" when ReadyDevices.Count == 1 && ReadyDevices[0].Serial == ObservedDevices[0].Serial => null,
+            _ => SetupIssue.Unverified
+        },
+        _ => SetupIssue.Unverified
+    };
+
     public string UnavailableReason => ObservedDevices.Any(d => d.State == "unauthorized")
         ? "ADB видит устройство, но доступ не разрешён (unauthorized). Подтвердите отладку на модеме, если он показывает запрос."
         : ObservedDevices.Any(d => d.State == "offline")
@@ -134,7 +150,7 @@ public sealed class AdbTransport
             var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (fields.Length < 2) continue;
             var state = fields[1] == "no" && fields.Length > 2 && fields[2] == "permissions" ? "no permissions" : fields[1];
-            if (state is not ("device" or "offline" or "unauthorized" or "no permissions")) continue;
+            if (state is not ("device" or "offline" or "unauthorized" or "no permissions" or "recovery" or "sideload" or "bootloader")) continue;
             if (!Regex.IsMatch(fields[0], @"^[A-Za-z0-9._-]{1,256}$", RegexOptions.CultureInvariant) ||
                 fields[0].StartsWith("emulator-", StringComparison.Ordinal) ||
                 fields[0].Contains("_adb-", StringComparison.Ordinal) || fields[0].Contains("_tcp", StringComparison.Ordinal)) continue;

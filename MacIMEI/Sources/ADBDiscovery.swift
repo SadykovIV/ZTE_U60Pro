@@ -32,6 +32,24 @@ struct ADBDiscovery {
         return ADBDiscovery(records: records)
     }
 
+    enum SetupIssue: Sendable { case offline, authorization, permissions, multiple, unverified, failed }
+
+    // Only physical candidates belong to first setup. The presence of a blocked
+    // device must not be interpreted as an invitation to configure a different one.
+    var setupCandidates: [ADBDeviceRecord] { records.filter { $0.hasUSBDescriptor || $0.canResolveUSB } }
+    var setupIssue: SetupIssue? {
+        let local = setupCandidates
+        guard local.count <= 1 else { return .multiple }
+        guard let item = local.first else { return nil }
+        switch item.state {
+        case "offline": return .offline
+        case "unauthorized": return .authorization
+        case "no permissions": return .permissions
+        case "device" where item.usb: return nil
+        default: return .unverified
+        }
+    }
+
     var explanation: String {
         var details = [String]()
         if records.contains(where: { $0.state == "unauthorized" }) { details.append("ADB обнаружен, но компьютер не авторизован (unauthorized). Разрешите отладку на модеме, если показан запрос.") }

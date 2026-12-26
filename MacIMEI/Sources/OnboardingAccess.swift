@@ -467,6 +467,15 @@ extension OnboardingEngine {
         let serials: [String]
         do { serials = try adb.discovery().readyUSBSerials }
         catch { throw IMEIError.message("Не удалось проверить USB ADB. " + ActivityJournal.sanitize(error.localizedDescription) + " Включение ADB и восстановление не запускались.") }
+        if completedBootstrapID == nil && saved == nil && bootstrap == nil {
+            switch wizardCleanup {
+            case .web:
+                try require(serials.isEmpty, "USB ADB появился после проверки. Подключитесь заново.")
+            case .usb:
+                try require(serials.count == 1, "USB-подключение изменилось. Подключитесь заново.")
+            default: break
+            }
+        }
         if serials.isEmpty {
             try require(saved == nil && bootstrap == nil, "Для продолжения установки нужен тот же USB ADB; новая установка не запускалась")
             return nil
@@ -499,6 +508,9 @@ extension OnboardingEngine {
         }
         try require(matches.count == 1, "USB ADB уже обнаружен, но root/Linux ARM64, CID и загрузка ожидаемого устройства не подтверждены. Включение ADB и восстановление не запускались.")
         let (serial, proof) = matches[0]
+        if case let .usb(identity, boot) = wizardCleanup {
+            try require(identity == proof.identity && boot == proof.bootID, "Модем изменился или перезагрузился. Подключитесь заново.")
+        }
         if let bootstrap {
             try require(bootstrap.cid == proof.identity.cid && bootstrap.firmwareHash == proof.identity.firmwareHash &&
                         bootstrap.routerHash == proof.routerHash && bootstrap.adbSerial == serial && bootstrap.identity == proof.webIdentity,

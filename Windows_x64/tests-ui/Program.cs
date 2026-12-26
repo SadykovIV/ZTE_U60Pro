@@ -1,3 +1,4 @@
+using ZteImeiStudio.Transport;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -315,6 +316,21 @@ await session.Dispatch(()=> {
    if(plan.Running||plan.Completed!=expected.Length)throw new Exception("Invalid setup result");
   }
  }
+ foreach (var (state,expected) in new[] {
+    ("offline","Offline"),("unauthorized","Authorization"),("no permissions","Permissions"),("recovery","Unverified"),("device","Unverified") })
+ {
+    var inventory = new AdbUsbInventory([],AdbTransport.ParseDeviceList("serial "+state+" usb:1-1"));
+    Check(inventory.SetupProblem?.ToString()==expected,"Setup handles USB state "+state+" before trying Web");
+ }
+ var mixedUsb = new AdbUsbInventory([new("one","usb:1-2")],AdbTransport.ParseDeviceList("one device usb:1-2\ntwo offline usb:1-3"));
+ Check(mixedUsb.SetupProblem==AdbUsbInventory.SetupIssue.Multiple,"Second USB target cannot be ignored");
+ var unrelatedUsb = new AdbUsbInventory([],AdbTransport.ParseDeviceList("emulator-5554 device\n192.0.2.1:5555 device"));
+ Check(unrelatedUsb.SetupProblem==null && unrelatedUsb.ObservedDevices.Count==0,"Ignore TCP and emulator records");
+ var recovering=new SetupPlan();
+ recovering.Begin(SetupPlan.Route.Resume,true);recovering.Review();recovering.Start();
+ Check(recovering.Step==SetupPlan.Page.Review && !recovering.Running,"Cleanup recovery waits for confirmation");
+ recovering.ConfirmCleanup(true);recovering.Start();recovering.ConfirmCleanup(false);
+ Check(recovering.Running && recovering.CleanupConfirmed,"Confirmed intent is fixed during setup");
  Check(true,"Setup · 24 routes and selections preserve component order and dependencies");
  foreach (var lang in new[]{"ru","en"}) {
   Localization.SetLanguage(lang,persist:false);
@@ -334,9 +350,33 @@ await session.Dispatch(()=> {
     NamedClick(detect,"SetupNext");
     var fields=(Dictionary<string,TextBox>)Get(detect,"_secretFields")!;
     Check(!fields.ContainsKey("web_password") && fields.ContainsKey("agent_password"),lang+" USB only requests the new dashboard password");
+    fields["agent_password"].Text="synthetic";Pump();
+    var opt=detect.GetLogicalDescendants().OfType<CheckBox>().Single(b=>b.Name=="SetupCleanup");
+    Check(opt.IsChecked==false && !plan.CleanupConfirmed,lang+" full setup preserves data");
+    Toggle(opt);
+    Check(plan.CleanupConfirmed && auto.Operations==1 &&
+       detect.GetLogicalDescendants().OfType<Button>().Single(b=>b.Name=="SetupInstall" && b.Content?.ToString()==(lang=="ru"?"Очистить и установить":"Clean and install")).IsEnabled,lang+" review explains cleanup without writes");
+    using (var frame=detect.CaptureRenderedFrame()??throw new Exception("No reset frame"))
+        frame.Save(Path.Combine(screenshots,"windows-setup-reset-"+lang+".png"));
+    NamedClick(detect,"SetupBack");NamedClick(detect,"SetupNext");
+    Check(!plan.CleanupConfirmed,lang+" cleanup requires fresh confirmation after Back");
+    Toggle(detect.GetLogicalDescendants().OfType<CheckBox>().Single(b=>b.Name=="SetupCleanup"));
+    NamedClick(detect,"SetupInstall");
+    var access=auto.Requests.Single(r=>r.Operation==ModemOperation.PrepareSsh).Parameters!;
+    Check(access["setup_cleanup"]=="fresh" && access["setup_check"]=="fixture" && !access.ContainsKey("web_password") &&
+          plan.Completed==4,lang+" cleanup reaches only the verified USB base installation");
    } else {
     auto.WizardFailure=null;auto.WizardChannel="web";NamedClick(detect,"SetupBegin");
     Check(auto.Operations==2 && plan.Step==SetupPlan.Page.Components,lang+" retry is available after "+channel);
+    NamedClick(detect,"SetupCustom");
+    detect.GetLogicalDescendants().OfType<CheckBox>().Single(b=>b.Name=="SetupInstallVpn").IsChecked=true;Pump();
+    auto.WizardChannel="adb";NamedClick(detect,"SetupRecheckUsb");
+    plan=(SetupPlan)Get(detect,"_setup")!;
+    Check(auto.Operations==3 && auto.Requests.All(r=>r.Operation==ModemOperation.Connect) &&
+        plan.Tasks.SequenceEqual(new[]{ModemOperation.PrepareSsh,ModemOperation.InstallVpn}) &&
+        !plan.CleanupConfirmed,lang+" USB recheck keeps the selection without writes after "+channel);
+    NamedClick(detect,"SetupNext");
+    Check(!((Dictionary<string,TextBox>)Get(detect,"_secretFields")!).ContainsKey("web_password"),lang+" recheck updates password requirements after "+channel);
    }
    detect.Close();Pump();
   }
@@ -365,6 +405,7 @@ await session.Dispatch(()=> {
   CaptureSetup("review");
   Check(installer.Operations==1,lang+" reviewing the plan never writes");
   NamedClick(wizard,"SetupInstall");
+  Check(!installer.Requests[1].Parameters!.ContainsKey("setup_cleanup"),lang+" ordinary Web install never cleans");
   Check(current.Step==SetupPlan.Page.Result && current.Completed==4 && current.Error==null &&
     installer.Requests.Skip(1).Select(r=>r.Operation).SequenceEqual(current.Tasks),lang+" full wizard performs the four operations in order");
   Check(installer.Requests.Skip(2).All(r=>r.Parameters?.Count==0) && ((Dictionary<string,string>)Get(wizard,"_preparationSecrets")!).Count==0,
@@ -733,7 +774,7 @@ internal sealed class FakeModem:IModemService {
     {
         if(WizardChannel=="ssh") Snapshot=new(true,"SSH",ConnectionMode:"SSH",IsRoot:true,SessionId:Guid.NewGuid(),IpAddress:Settings.Host);
         return Task.FromResult(new OperationResult(request.Operation!=WizardFailure,Localization.IsEnglish?"Modem found.":"Модем найден.",Values:
-          new Dictionary<string,string>{{"setup_channel",WizardChannel}}));
+          new Dictionary<string,string>{{"setup_channel",WizardChannel},{"setup_check","fixture"}}));
     }
     if(request.Operation==ModemOperation.PrepareSsh)
     {

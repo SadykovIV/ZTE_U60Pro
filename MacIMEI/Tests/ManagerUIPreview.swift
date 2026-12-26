@@ -97,6 +97,7 @@ import SwiftUI
                 ("setup-start", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
                 ("setup-options", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
                 ("setup-custom", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
+                ("setup-reset", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
                 ("setup-review", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
                 ("setup-result", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
                 ("setup-connected", AnyView(ContentView(model: model, verifiedCatalog: catalog))),
@@ -199,12 +200,20 @@ import SwiftUI
                 model.setup = SetupPlan()
                 if screen.hasPrefix("setup-") {
                     model.host = "192.168.0.1"
-                    if ["setup-options", "setup-custom", "setup-review", "setup-result"].contains(screen) {
+                    if ["setup-options", "setup-custom", "setup-review", "setup-reset", "setup-result"].contains(screen) {
                         model.setupHost = model.connection.host
                         if !previewSSH { model.status = L10n.text("Модем найден.", "Modem found.") }
                         model.setup.begin(.newModem)
                     }
                     if screen == "setup-custom" { model.setup.select([.vpn]) }
+                    if screen == "setup-reset" {
+                        model.channelStatuses = [.init(mode: .adb, state: .available, message: "USB")]
+                        model.setupUSBDevice = ConnectionDeviceSummary(identity: Identity(cid: String(repeating: "a", count: 32), firmwareHash: "absent"),
+                            bootID: "12345678-1234-1234-1234-123456789abc")
+                        model.setup.review()
+                        model.setup.confirmCleanup(true)
+                        model.agentPassword = "synthetic"
+                    }
                     if screen == "setup-review" {
                         model.setup.review()
                         model.webPassword = "synthetic"

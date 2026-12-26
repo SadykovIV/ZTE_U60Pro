@@ -1,6 +1,6 @@
-# ZTE U60Pro Manager 1.35.1 · macOS 13+ · Apple Silicon · build 87
+# ZTE U60Pro Manager 1.36 · macOS 13+ · Apple Silicon · build 88
 
-[Мастер установки](../docs/SETUP.ru.md) · [Инструкция в PDF](../docs/setup/Setup-1.35.1-ru.pdf) · [English](../README.md) · [Снимки интерфейса](../docs/images/README.md) · [Сборка](../docs/BUILD.md)
+[Мастер установки](../docs/SETUP.ru.md) · [Инструкция в PDF](../docs/setup/Setup-1.36-ru.pdf) · [English](../README.md) · [Снимки интерфейса](../docs/images/README.md) · [Сборка](../docs/BUILD.md)
 
 В разделе **Подготовка модема** нажмите **Подключиться**. Если доступ уже настроен, можно работать с модемом или нажать **Добавить компоненты**. При первой установке мастер предложит полный комплект или выбор отдельных функций.
 
@@ -36,7 +36,7 @@ TTL, терминал, диагностика и резервные копии. 
 
 Выполняйте общий [процесс сборки](../docs/BUILD.md), чтобы сначала пересобрать
 модемные компоненты, ресурсы и их pins. Затем `cd MacIMEI && ./build.sh` создаёт
-`dist/ZTE U60Pro Manager.app`, ZIP `dist/ZTE-U60Pro-Manager-1.35.1-arm64.zip`
+`dist/ZTE U60Pro Manager.app`, ZIP `dist/ZTE-U60Pro-Manager-1.36-arm64.zip`
 и `dist/build-manifest.json`. Приложение подписывается ad-hoc; это не notarization.
 
 Тесты в `Tests/` используют синтетические данные. `tools/check_diagnostics.py`

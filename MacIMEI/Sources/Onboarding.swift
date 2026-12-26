@@ -246,6 +246,8 @@ final class OnboardingEngine: @unchecked Sendable {
     }
     let backupSuffix: String
     let root: URL, resources: URL, host: String
+    enum WizardCleanup { case web, usb(Identity, String), resume }
+    var wizardCleanup: WizardCleanup?
     var replacementRequiresPhysicalUSB = false
     var currentConnection: Connection
     let web: ModemWebClient
@@ -705,6 +707,21 @@ final class OnboardingEngine: @unchecked Sendable {
     private func runPreparation(webPassword: String, agentPassword: String, expectedIdentity: Identity? = nil, expectedIMEI: String? = nil, forceReinstall: Bool = false, cleanComponents: Bool = false) throws -> SetupResult {
         try locked {
             unstartedDiagnostic = nil
+            if let wizardCleanup {
+                let pendingCleanup = Self.hasCleanupIntent(root: root)
+                try require(!fm.fileExists(atPath: replacementPending.path) &&
+                            !fm.fileExists(atPath: root.appendingPathComponent("pending.json").path) &&
+                            !fm.fileExists(atPath: diagnosticPending.path) &&
+                            !fm.fileExists(atPath: root.appendingPathComponent("adb-toggle-pending.json").path),
+                            "Сначала завершите прерванную операцию.")
+                switch wizardCleanup {
+                case .resume:
+                    try require(pendingCleanup, "Журнал очистки изменился. Подключитесь заново.")
+                case .usb, .web:
+                    try require(!pendingCleanup && !fm.fileExists(atPath: pending.path) && !agentPassword.isEmpty,
+                                "Проверьте состояние установки и пароль новой панели.")
+                }
+            }
             if ComponentCleanup.hasPending(root: root) {
                 if cleanComponents, let plan = try ComponentCleanup.undispatchedRecoveryPlan(root: root) {
                     try require(currentConnection.host == plan.connection.host, "Журнал очистки относится к другому адресу модема")

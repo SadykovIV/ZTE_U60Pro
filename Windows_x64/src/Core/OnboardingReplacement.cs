@@ -38,6 +38,35 @@ public sealed partial class OnboardingEngine
     private bool _replacementRequiresPhysicalUsb;
     internal string? ExpectedReplacementCid { get; set; }
 
+    internal sealed record WizardCleanRequest(bool Resume, DeviceIdentity? Usb);
+    internal WizardCleanRequest? WizardCleanup { get; init; }
+
+    internal static bool HasCleanupIntent(string storage)
+    {
+        if (HasComponentCleanupPending(storage)) return true;
+        try
+        {
+            var path = Path.Combine(storage, "setup-pending.json");
+            RejectReparsePoint(path);
+            return File.Exists(path) && new FileInfo(path).Length is > 0 and <= 65536 &&
+                JsonSerializer.Deserialize<OnboardingPending>(File.ReadAllBytes(path))?.CleanComponents == true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        { return false; }
+    }
+
+    private void CheckWizardCleanup(OnboardingPending? pending, string webPassword, string agentPassword)
+    {
+        if (WizardCleanup is not { } request) return;
+        if (File.Exists(ReplacementPendingPath) || File.Exists(Path.Combine(_storage, "imei-pending.json")) ||
+            File.Exists(Path.Combine(_storage, "adb-access-pending.json")) || File.Exists(Path.Combine(_storage, "adb-toggle-pending.json")))
+            throw new InvalidOperationException("Сначала завершите прерванную операцию.");
+        if (request.Resume != HasCleanupIntent(_storage) || !request.Resume && pending is not null)
+            throw new InvalidOperationException("Журнал очистки изменился. Подключитесь заново.");
+        if (!request.Resume && (agentPassword.Length == 0 || (request.Usb is null) != (webPassword.Length > 0)))
+            throw new InvalidOperationException("Проверьте подключение и пароль новой панели.");
+    }
+
     public async Task<OnboardingResult> ReplaceCoreAsync(string webPassword, string agentPassword,
         string backupKeySuffix, CancellationToken ct = default, bool preserveSettings = false)
     {
@@ -78,6 +107,12 @@ public sealed partial class OnboardingEngine
         if (result is not null) return result;
         await ReplaceLegacyUsbJournalAsync(ct).ConfigureAwait(false);
         result = await PrepareAsync(webPassword, agentPassword, backupKeySuffix, ct, forceReinstall: true).ConfigureAwait(false);
+        await RecordPreparedCoreAsync(result, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    internal async Task RecordPreparedCoreAsync(OnboardingResult result, CancellationToken ct)
+    {
         var installed = InstalledSshFactory?.Invoke() ?? new SshTransport(_host,result.Port,result.KeyPath,result.KnownHostsPath);
         var proof = await AccessIdentity.ReadAsync(installed,ct).ConfigureAwait(false);
         if (proof.Cid!=result.Cid || proof.FirmwareHash!=result.FirmwareHash) throw new InvalidDataException("Устройство изменилось после подготовки.");
@@ -87,7 +122,6 @@ public sealed partial class OnboardingEngine
         Directory.CreateDirectory(Path.Combine(_storage,"CoreReplacementBackups",completed.Id));
         await WriteJsonAsync(ReplacementPendingPath,completed,ct).ConfigureAwait(false);
         _completedCoreReplacementId=completed.Id;
-        return result;
     }
 
     internal async Task AcknowledgeCoreReplacementAsync(CancellationToken ct = default)

@@ -1,28 +1,30 @@
 # ZTE U60Pro Manager
 
-[English](README.md) · **Русский** &nbsp; · &nbsp; [Скачать](#скачать) · [Совместимость](#поддерживаемые-прошивки-zte-u60-pro--mu5250) · [Быстрый старт](#быстрый-старт) · [Скриншоты](#скриншоты)
+[English](README.md) · **Русский** &nbsp; · &nbsp; [Скачать](#скачать) · [Совместимость](#поддерживаемые-прошивки-zte-u60-pro--mu5250) · [Быстрый старт](#быстрый-старт) · [Скриншоты](#скриншоты) · [Благодарности](#благодарности)
 
 Управляйте **ZTE U60 Pro (MU5250)** с Mac, из Windows или в браузере. Проверьте возможности прошивки, настройте отдельную сеть с VPN и правила IPv4 TTL, посмотрите профили eSIM или сохраните резервную копию модема.
 
-**[Стабильный выпуск 1.35.1](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.35.1)** · [Сборка из исходников](docs/BUILD.md) · [Изменения](CHANGELOG.md) · [Все выпуски](https://github.com/SadykovIV/ZTE_U60Pro/releases)
+**[Стабильный выпуск 1.36](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.36)** · [Сборка из исходников](docs/BUILD.md) · [Изменения](CHANGELOG.md) · [Все выпуски](https://github.com/SadykovIV/ZTE_U60Pro/releases)
 
-**Мастер в версии 1.35.1** · В разделе **Подготовка модема** нажмите **Подключиться**. Если доступ уже настроен, сразу откроется управление. При первом запуске мастер предложит полную или выборочную установку. Вы проверите список до начала установки.
+**Мастер 1.36** · Нажмите **Подключиться**. Manager проверит SSH, USB ADB и доступность панели ZTE. Если кабель подключили позже, нажмите **Повторить проверку USB** на шаге выбора компонентов.
 
-[Инструкция со скриншотами](docs/SETUP.ru.md) · [PDF на русском](docs/setup/Setup-1.35.1-ru.pdf) · [Как добавить только VPN](docs/setup/add-vpn-4k.png)
+**После сброса** прежние компоненты могут остаться на модеме. Чтобы начать заново, на шаге **Проверка** отметьте очистку и нажмите **Очистить и установить**. Сначала Manager сохранит и проверит копию компонентов на компьютере. Для первой установки оставьте очистку выключенной.
 
-![Подключение в ZTE U60Pro Manager 1.35.1 для Mac](docs/images/1.35.1/macos-setup-start-ru.png)
+[Инструкция со скриншотами](docs/SETUP.ru.md) · [PDF на русском](docs/setup/Setup-1.36-ru.pdf) · [Как добавить только VPN](docs/setup/add-vpn-4k.png)
+
+![Подключение в ZTE U60Pro Manager 1.36 для Mac](docs/images/1.36/macos-setup-start-ru.png)
 
 ## Скачать
 
 Выберите ZIP для своего компьютера. В нём уже есть мастер, агент, веб-панель и компоненты VPN. Отдельный архив агента нужен только для ручного обновления.
 
-| Платформа | Стабильная 1.35.1 |
+| Платформа | Стабильная 1.36 |
 | --- | --- |
-| macOS 13+ · Apple Silicon | [ZIP · сборка 87](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-macOS-arm64.zip) |
-| Windows x64 · portable | [ZIP · 1.35.1.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-Windows-x64-portable.zip) |
-| Агент и веб-панель · Linux ARM64 | [2.14.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-Agent-2.14.0-aarch64-linux-musl.tar.gz) |
-| Инструкция | [PDF на русском](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/Setup-1.35.1-ru.pdf) |
-| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/SHA256SUMS) |
+| macOS 13+ · Apple Silicon | [ZIP · сборка 88](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-U60Pro-Manager-1.36-macOS-arm64.zip) |
+| Windows x64 · portable | [ZIP · 1.36.0.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-U60Pro-Manager-1.36-Windows-x64-portable.zip) |
+| Агент и веб-панель · Linux ARM64 | [2.14.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-Agent-2.14.0-aarch64-linux-musl.tar.gz) |
+| Инструкция | [PDF на русском](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/Setup-1.36-ru.pdf) |
+| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/SHA256SUMS) |
 
 Сверьте SHA-256 перед запуском. Сборка macOS подписана локально без нотарификации Apple. Windows EXE поставляется без цифровой подписи, .NET 10 включён. Для USB ADB в Windows может потребоваться драйвер.
 
@@ -69,7 +71,7 @@
 - **VPN и USB.** Для гостевой сети нужны свободные гостевые интерфейсы Wi-Fi. Отключите Mesh и конфликтующие прокси. Для VPN и TTL нужен программный путь обработки пакетов. Пресеты работают с Mihomo. IKEv2 направляет через VPN только частные сети и DNS. Публичный IPv4 идёт через LTE.
 - **Резервные копии.** Изменения могут привести к потере данных или повреждению устройства. Windows создаёт и проверяет образы eMMC. Восстановление возможно с Mac в отдельной среде восстановления, которая не входит в комплект. Снимки работающей системы неатомарны, RPMB и OTP в них не входят.
 
-**Что проверено** · [Модем B31 и Windows 11](docs/RELEASE-1.35.1.md) · [VPN и сеть USB](docs/RELEASE-1.34.md). Перед отправкой диагностического архива проверьте, остались ли в нём личные данные.
+**Что проверено** · [Мастер 1.36](docs/RELEASE-1.36.md) · [Модем B31 и Windows 11](docs/RELEASE-1.35.1.md) · [VPN и сеть USB](docs/RELEASE-1.34.md). Перед отправкой диагностического архива проверьте, остались ли в нём личные данные.
 
 ## Скриншоты
 
@@ -98,8 +100,26 @@
 
 Проект распространяется по [лицензии MIT](LICENSE). У сторонних компонентов свои условия, включая GPLv3 для Mihomo, AGPLv3 для lpac и LGPLv2.1 для libeuicc. [Границы лицензии](LICENSE-SCOPE.md) · [Компоненты и лицензии](THIRD_PARTY_NOTICES.md).
 
+## Благодарности
+
+Спасибо **Jesther Silvestre** за [open-u60-pro](https://github.com/jesther-ai/open-u60-pro) и исследование MU5250, **David Klasens** за [MU5250-OpenUI](https://github.com/dklasens/MU5250-OpenUI), основу агента и веб-панели, и **MlgmXyysd** за [openadb_MU5250](https://github.com/MlgmXyysd/openadb_MU5250). Последний проект служил ориентиром для работы с ADB. В Manager используется собственная проверка USB, файлы openadb_MU5250 в сборку не входят.
+
+Благодарим команды, которые развивают компоненты Manager и инструменты разработки.
+
+| Задача | Проекты |
+| --- | --- |
+| Работа с модемом | [Android Debug Bridge](https://developer.android.com/tools/adb), [OpenSSH](https://www.openssh.com/), [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH), [Dropbear](https://github.com/mkj/dropbear), [LibTomCrypt](https://github.com/libtom/libtomcrypt), [LibTomMath](https://github.com/libtom/libtommath), [OpenDoas](https://github.com/Duncaen/OpenDoas) |
+| VPN и eSIM | [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo), [lpac и libeuicc](https://github.com/estkme-group/lpac), [jsQR](https://github.com/cozmo/jsQR), [ZXing.Net](https://github.com/micjahn/ZXing.Net) |
+| Сервисы модема | [OpenWrt](https://openwrt.org/) · uhttpd, netifd, UCI, ubus, opkg, uclient, usign, libubox, ca-bundle · [BusyBox](https://busybox.net/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [musl](https://musl.libc.org/), [GCC](https://gcc.gnu.org/), [ncurses](https://invisible-island.net/ncurses/) |
+| Диагностика | [htop](https://github.com/htop-dev/htop), [mtr](https://github.com/traviscross/mtr), [iPerf3](https://github.com/esnet/iperf), [tcpdump и libpcap](https://www.tcpdump.org/), [xterm.js и addon-fit](https://github.com/xtermjs/xterm.js) |
+| Приложения | [Swift](https://www.swift.org/), [.NET](https://github.com/dotnet/runtime), [Avalonia](https://github.com/AvaloniaUI/Avalonia), [SSH.NET](https://github.com/sshnet/SSH.NET), [SkiaSharp](https://github.com/mono/SkiaSharp), [HarfBuzz](https://github.com/harfbuzz/harfbuzz), [Bouncy Castle](https://github.com/bcgit/bc-csharp) |
+| Агент и веб-панель | [Rust](https://www.rust-lang.org/), [React, React DOM, Scheduler](https://github.com/facebook/react), [TypeScript](https://github.com/microsoft/TypeScript), [Vite](https://vite.dev/), [Tailwind CSS](https://tailwindcss.com/), [Roboto](https://github.com/googlefonts/roboto) |
+| Сборка и инструкции | [Python](https://www.python.org/), [PowerShell](https://github.com/PowerShell/PowerShell), [Node.js](https://nodejs.org/), [ReportLab](https://www.reportlab.com/), [pypdf](https://github.com/py-pdf/pypdf), [Onest](https://fonts.google.com/specimen/Onest), [Poppler](https://poppler.freedesktop.org/) |
+
+[Все пакеты Cargo, npm и NuGet с версиями](docs/PACKAGES.md) · [Лицензии Rust](licenses/Rust-dependencies.txt) · [Исходники eSIM](third_party/ESIM-SOURCES.md) · [Уведомления и лицензии](THIRD_PARTY_NOTICES.md)
+
 <details>
-<summary>Источники и благодарности</summary>
+<summary>Проекты ZTE, ссылки на версии и дополнительные источники</summary>
 
 Разработка опирается на следующие проекты и материалы по ZTE. Ссылки на источники
 не означают поддержку этой сборки их авторами.

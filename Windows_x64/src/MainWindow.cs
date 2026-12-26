@@ -1762,13 +1762,16 @@ public sealed partial class MainWindow : Window
         _diagnosticConnectionInput = "";
         _diagnosticConnectionResult = "";
         _setupAdbReady = false;
+        _setupTicket = null;
+        _setupHost = null;
+        _setup.ConfirmCleanup(false);
         _setupProblem = null;
         if (_snapshot is { IsConnected: true } previous)
         {
             _invalidatedSession = previous.SessionId ?? Guid.Empty;
             _snapshot = new(false, "Настройки подключения изменились; подключитесь к выбранному модему заново.",
                 PreparationPending: previous.PreparationPending, AdbActivationPending: previous.AdbActivationPending,
-                ComponentCleanupPending: previous.ComponentCleanupPending);
+                ComponentCleanupPending: previous.ComponentCleanupPending, CleanSetupPending: previous.CleanSetupPending);
             _snapshotPanel?.Children.Clear();
             _snapshotPanel?.Children.Add(Muted(_snapshot.Status));
             if (_diagnosticAccessStatus != null) _diagnosticAccessStatus.Text = Localization.Translate("Состояние не проверено");
@@ -1940,7 +1943,7 @@ public sealed partial class MainWindow : Window
             else
                 latest = new(false, "Настройки подключения изменились; подключитесь к выбранному модему заново.",
                     PreparationPending: latest.PreparationPending, AdbActivationPending: latest.AdbActivationPending,
-                    ComponentCleanupPending: latest.ComponentCleanupPending);
+                    ComponentCleanupPending: latest.ComponentCleanupPending, CleanSetupPending: latest.CleanSetupPending);
         }
         _snapshot = latest;
         if (prior?.IsConnected == true && _snapshot.IsConnected &&

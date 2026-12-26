@@ -1,6 +1,26 @@
 import Foundation
 import Network
 
+extension ConnectionChannelStatus {
+    var setupUSBBlock: String? {
+        guard mode == .adb, state != .notChecked else { return nil }
+        if state == .ambiguous { return L10n.text("Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку.", "Multiple USB devices detected. Leave only the intended modem connected and try again.") }
+        if let usbIssue {
+            switch usbIssue {
+            case .multiple: return L10n.text("Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку.", "Multiple USB devices detected. Leave only the intended modem connected and try again.")
+            case .authorization: return L10n.text("Компьютер не авторизован для ADB. Если модем показывает запрос, подтвердите его и нажмите «Подключиться».", "This computer is not authorized for ADB. If the modem displays a prompt, approve it and click Connect.")
+            case .offline: return L10n.text("Модем виден по USB, но ADB не отвечает. Дождитесь загрузки модема, переподключите кабель и нажмите «Подключиться».", "The modem is visible over USB but ADB is offline. Wait for startup, reconnect the cable and click Connect.")
+            case .permissions: return L10n.text("Нет доступа к USB. Проверьте разрешение на подключение устройства и повторите попытку.", "No USB access. Check device permissions and try again.")
+            case .unverified: return L10n.text("USB-устройство найдено, но ADB не подтвердил модем и права доступа. Подключите только нужный модем и повторите проверку.", "A USB device was found, but ADB could not verify the modem and access rights. Connect only the intended modem and retry.")
+            case .failed: return L10n.text("Не удалось проверить USB ADB. Проверьте кабель и комплектность приложения, затем нажмите «Подключиться».", "The USB ADB check failed. Check the cable and application files, then click Connect.")
+            }
+        }
+        if state == .identityMismatch || state == .trustRejected { return message }
+        if state != .available && state != .unavailable { return L10n.text("USB-устройство найдено, но ADB не подтвердил модем и права доступа. Подключите только нужный модем и повторите проверку.", "A USB device was found, but ADB could not verify the modem and access rights. Connect only the intended modem and retry.") }
+        return nil
+    }
+}
+
 @MainActor extension AppModel {
     var wizardRoute: SetupPlan.Route {
         setupPending ? .resume : connected ? .connected : .newModem
@@ -33,6 +53,9 @@ import Network
     var wizardInputError: String? {
         if let reason = wizardBlock { return reason }
         guard setup.requiresAccess else { return nil }
+        if setup.resumingCleanup && !setup.cleanupConfirmed { return L10n.text("Для продолжения подтвердите очистку. Проверьте, что подключён тот же модем.", "Confirm cleanup to continue. Check that the same modem is connected.") }
+        if setup.route == .newModem && setup.cleanupConfirmed && setupUSBReady &&
+            (setupUSBDevice?.identity == nil || setupUSBDevice?.bootID == nil) { return L10n.text("Устройство или способ подключения изменились. Вернитесь к первому шагу и нажмите «Подключиться».", "The device or connection changed. Go back to the first step and click Connect.") }
         if setup.route == .newModem {
             if agentPassword.isEmpty { return L10n.text("Задайте пароль для новой веб-панели.", "Set a password for the new dashboard.") }
             if webPassword.isEmpty && !setupUSBReady {
@@ -53,6 +76,16 @@ import Network
         connectPreferredChannel(forSetup: true)
     }
 
+    func recheckSetupUSB(resolve: (@Sendable () throws -> ChannelSelection)? = nil) {
+        guard setupFoundModem, setup.step == .components, !setupUSBReady, wizardBlock == nil, !esimPreview else { return }
+        let options = setup.selected, host = connection.host
+        leaveSetup()
+        connectPreferredChannel(forSetup: true, onFinish: { [weak self] _ in
+            guard let self, self.setupFoundModem, self.setupHost == host else { return }
+            self.setup.select(options)
+        }, resolve: resolve)
+    }
+
     func acceptSetupSelection(_ result: ChannelSelection) {
         guard setup.step == .connection else { return }
         if result.actualMode == .ssh {
@@ -66,6 +99,10 @@ import Network
         channelStatuses = result.statuses
         connectionsChecked = true
         connectionReason = result.reason
+        if let reason = result.statuses.compactMap(\.setupUSBBlock).first {
+            connectionReason = reason
+            return
+        }
         guard wizardRoute == .newModem,
               !result.statuses.contains(where: { $0.state.preventsDowngrade }),
               !hasSSHForPreparation, setupUSBReady || isStockWebAvailable else { return }
@@ -77,19 +114,21 @@ import Network
         guard setup.step == .connection, wizardBlock == nil else { return }
         setupHost = connection.host
         setupSession = channelSession
-        setup.begin(wizardRoute)
+        setupUSBDevice = channelStatuses.first { $0.mode == .adb && $0.state == .available }?.summary
+        setup.begin(wizardRoute, resumingCleanup: cleanSetupPending || componentCleanupPending)
         if !setup.requiresAccess { clearPreparationCredentials() }
     }
     func leaveSetup() {
         guard !busy, !setup.running else { return }
         setup.back()
-        if setup.step == .connection { setupSession = nil; setupHost = nil; clearPreparationCredentials(); if !connected { status = "" } }
+        if setup.step == .connection { setupSession = nil; setupHost = nil; setupUSBDevice = nil; clearPreparationCredentials(); if !connected { status = "" } }
     }
     func startSetup() {
         guard setup.step == .review, wizardInputError == nil else { return }
         setup.start()
+        guard setup.running else { return }
         if !setup.requiresAccess { installSetupOptions(); return }
-        prepareAccess { [weak self] success in
+        prepareAccess(fromWizard: true) { [weak self] success in
             guard let self else { return }
             self.clearPreparationCredentials()
             guard success, self.connected, self.channelSession != nil, !self.setupPending else {
@@ -190,7 +229,7 @@ extension ConnectionRouter {
         let usb = checks.first { $0.mode == .adb }
         let web = checks.first { $0.mode == .web }
         selection.statuses = [ssh] + checks.filter { $0.mode != .ssh }
-        if usb?.state == .ambiguous { selection.reason = L10n.text("Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку.", "Multiple USB devices detected. Leave only the intended modem connected and try again.") }
+        if let problem = usb?.setupUSBBlock { selection.reason = problem }
         else if let blocked = checks.first(where: { $0.state.preventsDowngrade }) { selection.reason = blocked.message }
         else if usb?.state == .available || web?.state == .authenticationRequired { selection.reason = "" }
         else { selection.reason = L10n.text("Модем не отвечает. Проверьте адрес, подключение к основной сети Wi-Fi модема и USB-кабель. Затем нажмите «Подключиться» ещё раз.", "No response from the modem. Check the address, the modem’s main Wi-Fi and the USB cable, then click Connect again.") }

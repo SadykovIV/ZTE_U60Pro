@@ -17,14 +17,31 @@ public sealed partial class WindowsModemService
         var agentPassword = parameters?.GetValueOrDefault("agent_password") ?? "";
         var backupKeySuffix = parameters?.GetValueOrDefault("backup_key_suffix") ?? "";
         var skipFirmware = _skipFirmwareCheck;
+        var check = _setupCheck;
+        _setupCheck = null;
+        var mode = Param(parameters, "setup_cleanup", "");
+        var cleanup = mode switch
+        {
+            "" => null,
+            "resume" => new OnboardingEngine.WizardCleanRequest(true, null),
+            "fresh" when check?.Host == host && check.Ticket.ToString("D") == Param(parameters, "setup_check", "")
+                => new OnboardingEngine.WizardCleanRequest(false, check.Usb),
+            _ => throw new InvalidOperationException(Localization.IsEnglish
+                ? "The setup check expired. Click Connect again." : "Проверка устарела. Нажмите «Подключиться» заново.")
+        };
         var onboarding = new OnboardingEngine(host,_storage,_resources,_adb,skipFirmware,
             progress: message => Log("info","Подготовка: " + message)) {
+                WizardCleanup = cleanup,
                 ExistingKeyPath = key, ExistingKnownHostsPath = knownHosts, ExistingPort = _port,
                 ExpectedReplacementCid = System.Text.RegularExpressions.Regex.IsMatch(_snapshot.Serial ?? "", "^[0-9a-f]{32}$") ? _snapshot.Serial : null,
                 ExistingSshFactory = _ssh is not null && host == _host && key == KeyPath && knownHosts == KnownHostsPath
                     ? () => _sshRead ?? _ssh : null,
             };
-        var setup = await onboarding.ReplaceCoreAsync(webPassword,agentPassword,backupKeySuffix,ct);
+        var setup = cleanup is null
+            ? await onboarding.ReplaceCoreAsync(webPassword,agentPassword,backupKeySuffix,ct)
+            : await onboarding.PrepareAsync(webPassword,agentPassword,backupKeySuffix,ct,forceReinstall:true,cleanComponents:true);
+        if (cleanup != null && (!setup.ComponentsCleaned || setup.CleanupCancelled))
+            throw new InvalidOperationException("Очистка компонентов не подтверждена.");
         if (setup.CleanupCancelled)
         {
             AdoptCancelledCleanupConnection(host, setup);
@@ -43,6 +60,7 @@ public sealed partial class WindowsModemService
         var message = await ConnectAsync(connection,ct);
         if (setup.ComponentsCleaned)
             await onboarding.AcknowledgeComponentCleanupAsync(setup.CleanupId ?? "", ct);
+        if (cleanup != null) await onboarding.RecordPreparedCoreAsync(setup, ct);
         if (setup.AlreadyConfigured)
             return "Доступ SSH подтверждён; установка не выполнялась. Агент устанавливается отдельно. " + message;
         _features!.CompletedCoreReplacementId = await onboarding.CompletedCoreReplacementIdAsync(ct);
@@ -61,13 +79,15 @@ public sealed partial class WindowsModemService
         }
         catch (Exception error) when (!ct.IsCancellationRequested)
         {
+            _operationValues = new Dictionary<string, string> { ["adb_warning"] = "true" };
             var warning = "SSH готов. Отключение ADB не подтверждено: " + error.Message;
             Log("warning", warning);
             message += " " + warning;
             if (File.Exists(Path.Combine(_storage, AdbToggleTransaction.PendingName)))
-                return message + " Откройте параметры подключения и нажмите «Проверить состояние ADB». Установка веб-панели доступна отдельно в разделе агента.";
+                return message + " Откройте параметры подключения и нажмите «Проверить состояние ADB».";
         }
-        return "Подготовка завершена. Агент, SSH и веб-панель обновлены; пользовательские настройки сохранены. " + message;
+        return (cleanup != null ? "Копия компонентов проверена. Очистка и установка завершены. " :
+            "Подготовка завершена. Агент, SSH и веб-панель обновлены. Пользовательские настройки сохранены. ") + message;
     }
 
     private void AdoptCancelledCleanupConnection(string host, OnboardingResult setup)

@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     private Button? _setupNext;
     private TextBlock? _setupHint;
     private bool _setupAdbReady;
+    private string? _setupTicket;
     private string? _setupProblem, _setupHost;
     private TextBlock? _setupIntro;
     private Button? _setupCapabilities;
@@ -47,6 +48,8 @@ public sealed partial class MainWindow
             return SetupText("Подключение изменилось. Вернитесь к первому шагу.", "Connection changed. Return to the first step.");
         if (_setup.Step == SetupPlan.Page.Components && !_setup.CanReview)
             return SetupText("Выберите хотя бы один компонент.", "Select at least one component.");
+        if (_setup.Step == SetupPlan.Page.Review && _setup.ResumingCleanup && !_setup.CleanupConfirmed)
+            return SetupText("Для продолжения подтвердите очистку. Проверьте, что подключён тот же модем.", "Confirm cleanup to continue. Check that the same modem is connected.");
         if (_setup.Step == SetupPlan.Page.Review && _setup.Mode == SetupPlan.Route.NewModem)
         {
             if (Get("agent_password").Length == 0) return SetupText("Задайте пароль для новой веб-панели.", "Set a password for the new dashboard.");
@@ -65,6 +68,8 @@ public sealed partial class MainWindow
             if (_setupCapabilities != null) _setupCapabilities.IsVisible = CurrentSsh;
             if (_setupIntro != null) _setupIntro.Text = SetupIntro;
         }
+        if (_setup.Step == SetupPlan.Page.Review)
+            _setupNext.Content = _setup.CleanupConfirmed ? SetupText("Очистить и установить", "Clean and install") : SetupText("Установить", "Install");
         var reason = SetupBlock();
         _setupNext.IsEnabled = reason is null;
         var hint = reason ?? (_setup.Step == SetupPlan.Page.Connection && !CurrentSsh ? _setupProblem : null);
@@ -74,9 +79,10 @@ public sealed partial class MainWindow
 
     private string SetupIntro => SetupRoute switch
     {
+        SetupPlan.Route.Resume when _snapshot?.CleanSetupPending == true => SetupText("Осталась незавершённая очистка. Подключите тот же модем. Перед продолжением проверьте список и подтвердите очистку.", "Cleanup was interrupted. Connect the same modem. Review the list and confirm cleanup before resuming."),
         SetupPlan.Route.Resume => SetupText("Прошлая установка не завершилась. Подключите тот же модем.", "Setup was interrupted. Connect the same modem."),
         SetupPlan.Route.Connected => SetupText("Модем подключён по SSH. Можно добавить компоненты без смены пароля.", "Connected via SSH. Add components without changing the password."),
-        _ => SetupText("Подключите компьютер к сети модема и нажмите «Подключиться». Программа сама проверит доступ. Для первой установки нужен USB-кабель с передачей данных.", "Join the modem’s network and click Connect. The app checks access automatically. First setup requires a USB data cable.")
+        _ => SetupText("Для нового модема и после сброса подключите USB-кабель с передачей данных и войдите в основную сеть Wi-Fi модема. Нажмите «Подключиться». На этом шаге программа только проверит доступ.", "For a new or reset modem, connect a USB data cable and join the modem’s main Wi-Fi. Click Connect to check access. This step makes no changes.")
     };
 
     private Button SetupButton(string id, string label, Action click, bool primary = false)
@@ -96,6 +102,7 @@ public sealed partial class MainWindow
         if (_setup.Step == SetupPlan.Page.Review) { _setup.Back(); return; }
         _setup = new();
         _setupSession = null;
+        _setupTicket = null;
         _setupAdbReady = false;
         _setupProblem = _setupHost = null;
         UpdateConnectionLabels();
@@ -110,11 +117,26 @@ public sealed partial class MainWindow
         _ => SetupText("Подключиться", "Connect")
     };
 
+    private async Task RecheckSetupAsync()
+    {
+        if (_setup.Step != SetupPlan.Page.Components || _setup.Mode != SetupPlan.Route.NewModem ||
+            _setupAdbReady || SetupBlock() != null) return;
+        var host = _setupHost;
+        var options = SetupPlan.Options.Where(_setup.Selected).ToArray();
+        ExitSetup();
+        await BeginSetupAsync();
+        if (_setupHost != host || _setup.Mode != SetupPlan.Route.NewModem || _setup.Step != SetupPlan.Page.Components) return;
+        _setup.SelectAll(false);
+        foreach (var item in options) _setup.Select(item, true);
+        RenderPage();
+    }
+
     private async Task BeginSetupAsync()
     {
         if (_setup.Step != SetupPlan.Page.Connection || SetupBlock() != null) return;
         var host = Get("host");
         _setupProblem = null;
+        _setupTicket = null;
         _setupAdbReady = false;
         if (SetupRoute == SetupPlan.Route.NewModem)
         {
@@ -123,7 +145,10 @@ public sealed partial class MainWindow
             if (CanPrepare()) parameters["detect_setup"] = "true";
             string? found = null;
             var ok = await ExecuteStepAsync(ModemOperation.Connect, parameters,
-                result => found = result.Values?.GetValueOrDefault("setup_channel"));
+                result => {
+                    found = result.Values?.GetValueOrDefault("setup_channel");
+                    _setupTicket = result.Values?.GetValueOrDefault("setup_check");
+                });
             if (CurrentSsh || host != Get("host")) return;
             if (!ok || found is not ("web" or "adb"))
             {
@@ -136,7 +161,7 @@ public sealed partial class MainWindow
         if (_page != 0 || _sections[0] != 0 || _lifetime.IsCancellationRequested || SetupBlock() != null) return;
         _setupHost = host;
         _setupSession = _snapshot?.SessionId;
-        _setup.Begin(SetupRoute);
+        _setup.Begin(SetupRoute, _snapshot?.CleanSetupPending == true || _snapshot?.ComponentCleanupPending == true);
         UpdateConnectionLabels();
         if (!_setup.RequiresAccess) ClearSecrets();
         RenderPage();
@@ -205,7 +230,15 @@ public sealed partial class MainWindow
 
     private void BuildSetupOptions(StackPanel panel)
     {
-        if (_setup.Mode == SetupPlan.Route.NewModem) panel.Children.Add(Muted(SetupText("Программа нашла модем. Для управления нужно настроить доступ. Установка начнётся только после подтверждения.", "Modem found. Set up access to manage it. Installation starts only after you confirm.")));
+        if (_setup.Mode == SetupPlan.Route.NewModem)
+            panel.Children.Add(Muted(_setupAdbReady ? SetupText("Модем найден по USB. ADB готов. Понадобится только новый пароль для веб-панели Manager.", "Modem found over USB. ADB is ready. You only need a new Manager dashboard password.") : SetupText("Панель ZTE доступна. USB ADB пока не обнаружен. Подключите кабель для передачи данных. На следующем шаге понадобятся пароль панели ZTE и новый пароль для Manager.", "The ZTE panel is available. USB ADB was not detected. Connect a data cable. Next, enter the ZTE admin password and choose a new Manager password.")));
+        if (_setup.Mode == SetupPlan.Route.NewModem && !_setupAdbReady)
+        {
+            var recheck = ActionButton(SetupText("Повторить проверку USB", "Check USB again"), RecheckSetupAsync, false);
+            recheck.Name = "SetupRecheckUsb";
+            panel.Children.Add(recheck);
+        }
+        if (_setup.ResumingCleanup) panel.Children.Add(Muted(SetupText("Осталась незавершённая очистка. Подключите тот же модем. Перед продолжением проверьте список и подтвердите очистку.", "Cleanup was interrupted. Connect the same modem. Review the list and confirm cleanup before resuming.")));
         var choices = new WrapPanel();
         choices.Children.Add(SetupButton("SetupFull", SetupText("Полная установка", "Full installation"), () => _setup.SelectAll(true), _setup.Full));
         choices.Children.Add(SetupButton("SetupCustom", SetupText("Выборочная", "Custom"), () => _setup.SelectAll(false), !_setup.Full));
@@ -247,8 +280,32 @@ public sealed partial class MainWindow
         panel.Children.Add(Muted(_setup.Mode == SetupPlan.Route.Resume
             ? SetupText("Укажите прежние пароли, если их запросил установщик.", "Use the same passwords if requested by the installer.")
             : _setupAdbReady ? SetupText("Модем доступен по USB. Задайте и сохраните пароль для новой веб-панели.", "Modem found over USB. Choose and save a password for the new dashboard.")
-            : SetupText("Слева введите пароль штатной панели модема. Справа задайте и сохраните пароль новой веб-панели.", "Enter the original modem admin password on the left. Choose and save a password for the new dashboard on the right.")));
-        panel.Children.Add(Muted(SetupText("Сохраните резервную копию. Подготовка может восстановить настройки из копии и перезагрузить модем. Не отключайте питание и кабель.", "Back up first. Setup may restore settings from a backup and restart the modem. Keep power and USB connected.")));
+            : SetupText("Пароль модема указан для входа в штатную панель ZTE. Он может отличаться от пароля Wi-Fi. Пароль новой панели придумайте и сохраните.", "Use the ZTE admin password, which may differ from your Wi-Fi password. Choose and save a separate password for the new dashboard.")));
+        if (_setup.OffersCleanup)
+        {
+            var clean = new CheckBox {
+                Name = "SetupCleanup", Foreground = Foreground, IsChecked = _setup.CleanupConfirmed,
+                Content = _setup.ResumingCleanup ? SetupText("Подтверждаю продолжение очистки компонентов Manager", "Confirm resuming Manager component cleanup") : SetupText("После сброса очистить прежние компоненты Manager", "Remove previous Manager components after a reset")
+            };
+            var note = Muted("");
+            void UpdateCleanup()
+            {
+                var warn = _setup.CleanupConfirmed || _setup.ResumingCleanup;
+                note.Text = warn ? SetupText("Сначала программа сохранит и проверит копию компонентов на компьютере. Старые профили VPN, плитки и настройки этих компонентов будут убраны. Штатные данные ZTE, IMEI и профили SIM/eSIM сохранятся.", "Manager saves and verifies a local component backup first. Previous VPN profiles, display tiles and their settings will be removed. ZTE data, IMEI and SIM/eSIM profiles are kept.") : SetupText("При первой установке оставьте этот пункт выключенным. Обычная установка сохраняет настройки дополнительных компонентов.", "Leave this off for first setup. Normal installation keeps existing add-on settings.");
+                note.Foreground = warn ? Warn : Secondary;
+            }
+            clean.IsCheckedChanged += (_, _) =>
+            {
+                if (_busy || _setup.Step != SetupPlan.Page.Review) return;
+                _setup.ConfirmCleanup(clean.IsChecked == true);
+                UpdateCleanup();
+                UpdateSetupAvailability();
+            };
+            UpdateCleanup();
+            panel.Children.Add(clean);
+            panel.Children.Add(note);
+        }
+        panel.Children.Add(Muted(SetupText("Подготовка может перезагрузить модем. Сохраните копию настроек ZTE. Оставьте питание, Wi-Fi и USB подключёнными.", "Setup may restart the modem. Save a copy of your ZTE settings. Keep power, Wi-Fi and USB connected.")));
     }
 
     private void BuildSetupResult(StackPanel panel)
@@ -259,8 +316,15 @@ public sealed partial class MainWindow
             var text = index < _setup.Completed ? SetupText("Готово", "Ready") :
                        index > _setup.Completed ? SetupText("Не начато", "Pending") :
                        _setup.Running ? SetupText("Установка", "Installing") : SetupText("Ошибка", "Failed");
-            panel.Children.Add(ValueLine(text, SetupLabel(op)));
+            panel.Children.Add(ValueLine(text, op == ModemOperation.PrepareSsh && _setup.CleanupConfirmed
+                ? SetupText("Доступ, резервная копия и очистка компонентов", "Access, component backup and cleanup") : SetupLabel(op)));
             index++;
+        }
+        if (_setup.AdbWarning)
+        {
+            var warning = Muted(SetupText("Отключение ADB не подтверждено. Откройте «Дополнительно» и проверьте состояние ADB.", "ADB may still be enabled. Check its status under Advanced."));
+            warning.Foreground = Warn;
+            panel.Children.Add(warning);
         }
         if (_setup.Running) { panel.Children.Add(new ProgressBar { IsIndeterminate = true }); return; }
         if (_setup.Error != null)
@@ -281,6 +345,15 @@ public sealed partial class MainWindow
         if (_setup.Step != SetupPlan.Page.Review || SetupBlock() != null) return;
         var parameters = _setup.RequiresAccess ? new[] { "host", "username", "web_password", "agent_password", "backup_key_suffix", "key_path", "known_hosts_path" }
             .ToDictionary(k => k, Get) : null;
+        if (parameters != null)
+        {
+            if (_setupAdbReady) parameters.Remove("web_password");
+            if (_setup.CleanupConfirmed)
+            {
+                parameters["setup_cleanup"] = _setup.ResumingCleanup ? "resume" : "fresh";
+                if (!_setup.ResumingCleanup) parameters["setup_check"] = _setupTicket ?? "";
+            }
+        }
         _setup.Start();
         try
         {
@@ -295,7 +368,10 @@ public sealed partial class MainWindow
                 }
                 bool launcherReady = false;
                 if (!await ExecuteStepAsync(item, item == ModemOperation.PrepareSsh ? parameters : null,
-                    result => launcherReady = result.Values?.GetValueOrDefault("launcher_ready") == "true"))
+                    result => {
+                        launcherReady = result.Values?.GetValueOrDefault("launcher_ready") == "true";
+                        if (result.Values?.GetValueOrDefault("adb_warning") == "true") _setup.AdbWarning = true;
+                    }))
                 {
                     _setup.Stop(_status.Text ?? SetupText("Проверьте подключение.", "Check the connection."));
                     break;

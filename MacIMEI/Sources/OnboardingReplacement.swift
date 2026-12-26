@@ -73,19 +73,53 @@ extension OnboardingEngine {
             }
             result = try run(webPassword: replacementRequiresPhysicalUSB ? "" : webPassword, agentPassword: agentPassword,
                 expectedIdentity: boundIdentity, expectedIMEI: expectedIMEI, forceReinstall: true)
-            let ssh = sshFactory?(result.connection) ?? SSHTransport(result.connection)
-            let reply = try ssh.run(AccessIdentity.command, input: nil, timeout: 20)
-            try require(reply.status == 0, "SSH не подтвердил завершённую подготовку")
-            let proof = try AccessIdentity.parse(reply.stdout)
-            try require(proof.identity == result.identity, "Устройство изменилось после подготовки")
-            let hashes = try verifyAssets()
-            var completed = CoreReplacementPlan(id: UUID().uuidString.lowercased(), connection: result.connection,
-                cid: proof.identity.cid, firmware: proof.identity.firmwareHash, router: proof.routerHash, boot: proof.bootID,
-                preserveSettings: true, agentSHA: hashes["zte-agent"]!, installerSHA: hashes["setup-agent.sh"]!)
-            completed.phase = "complete"
-            try secureDirectory(root.appendingPathComponent("CoreReplacementBackups/" + completed.id))
-            try saveJSON(completed, replacementPending)
+            try recordPreparedCore(result)
         }
+        return try completeDashboard(result)
+    }
+
+    // The setup journal is only a hint for the UI. Recheck it under the operation
+    // lock and let the existing transaction validate its receipt and device.
+    static func hasCleanupIntent(root: URL) -> Bool {
+        if ComponentCleanup.hasPending(root: root) { return true }
+        guard let data = try? DeviceBackups.smallFile(root.appendingPathComponent("setup-pending.json"), maximum: 65536),
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return saved["cleanComponents"] as? Bool == true
+    }
+
+    func cleanSetup(webPassword: String, agentPassword: String, resume: Bool,
+                    usbIdentity: Identity?, usbBoot: String?, expectedIdentity: Identity?, expectedIMEI: String?) throws -> SetupResult {
+        if resume { wizardCleanup = .resume }
+        else if let usbIdentity, let usbBoot, webPassword.isEmpty {
+            wizardCleanup = .usb(usbIdentity, usbBoot)
+        } else {
+            try require(usbIdentity == nil && !webPassword.isEmpty, "Проверьте подключение модема заново.")
+            wizardCleanup = .web
+        }
+        defer { wizardCleanup = nil }
+        let result = try run(webPassword: webPassword, agentPassword: agentPassword, expectedIdentity: expectedIdentity,
+                             expectedIMEI: expectedIMEI, forceReinstall: true, cleanComponents: true)
+        try require(result.componentsCleaned && !result.cleanupCancelled, "Очистка компонентов не подтверждена.")
+        try recordPreparedCore(result)
+        return try completeDashboard(result)
+    }
+
+    private func recordPreparedCore(_ result: SetupResult) throws {
+        let ssh = sshFactory?(result.connection) ?? SSHTransport(result.connection)
+        let reply = try ssh.run(AccessIdentity.command, input: nil, timeout: 20)
+        try require(reply.status == 0, "SSH не подтвердил завершённую подготовку")
+        let proof = try AccessIdentity.parse(reply.stdout)
+        try require(proof.identity == result.identity, "Устройство изменилось после подготовки")
+        let hashes = try verifyAssets()
+        var completed = CoreReplacementPlan(id: UUID().uuidString.lowercased(), connection: result.connection,
+            cid: proof.identity.cid, firmware: proof.identity.firmwareHash, router: proof.routerHash, boot: proof.bootID,
+            preserveSettings: true, agentSHA: hashes["zte-agent"]!, installerSHA: hashes["setup-agent.sh"]!)
+        completed.phase = "complete"
+        try secureDirectory(root.appendingPathComponent("CoreReplacementBackups/" + completed.id))
+        try saveJSON(completed, replacementPending)
+    }
+
+    private func completeDashboard(_ result: SetupResult) throws -> SetupResult {
         try saveJSON(result.connection, root.appendingPathComponent("connection.json"))
         let engine = try ModemEngine(root: root, resources: resources, connection: result.connection,
                                     transport: sshFactory?(result.connection), update: update)

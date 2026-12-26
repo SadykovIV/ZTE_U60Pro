@@ -10,6 +10,14 @@ internal sealed class SetupPlan
     private readonly HashSet<ModemOperation> _selected = [];
     internal Page Step { get; private set; }
     internal Route Mode { get; private set; }
+    internal bool AdbWarning { get; set; }
+    internal bool CleanupConfirmed { get; private set; }
+    internal bool ResumingCleanup { get; private set; }
+    internal bool OffersCleanup => Mode == Route.NewModem || ResumingCleanup;
+    internal void ConfirmCleanup(bool enabled)
+    {
+        if (Step == Page.Review && OffersCleanup) CleanupConfirmed = enabled;
+    }
     internal bool RequiresAccess => Mode != Route.Connected;
     internal bool Full => _selected.Count == Options.Length;
     internal bool Selected(ModemOperation item) => _selected.Contains(item);
@@ -19,10 +27,11 @@ internal sealed class SetupPlan
     internal string? Error { get; private set; }
     internal bool Running => Step == Page.Result && Error is null && Completed < Tasks.Count();
     internal bool CanReview => Step == Page.Components && Tasks.Any();
-    internal void Begin(Route route)
+    internal void Begin(Route route, bool resumingCleanup = false)
     {
         if (Step != Page.Connection) return;
         Mode = route;
+        ResumingCleanup = route == Route.Resume && resumingCleanup;
         Step = Page.Components;
         SelectAll(route == Route.NewModem);
     }
@@ -38,8 +47,8 @@ internal sealed class SetupPlan
         if (enabled) _selected.Add(op); else _selected.Remove(op);
     }
     internal void Review() { if (CanReview) Step = Page.Review; }
-    internal void Back() { if (Step == Page.Review) Step = Page.Components; }
-    internal void Start() { if (Step == Page.Review && Tasks.Any()) Step = Page.Result; }
+    internal void Back() { if (Step == Page.Review) { CleanupConfirmed = false; Step = Page.Components; } }
+    internal void Start() { if (Step == Page.Review && Tasks.Any() && (!ResumingCleanup || CleanupConfirmed)) Step = Page.Result; }
     internal void Confirm(ModemOperation item)
     {
         if (Running && Tasks.ElementAt(Completed) == item) Completed++;

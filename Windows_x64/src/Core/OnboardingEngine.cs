@@ -201,6 +201,7 @@ public sealed partial class OnboardingEngine
 
         RejectReparsePoint(CleanupPendingPath);
         var savedPending = await LoadPendingAsync(ct).ConfigureAwait(false);
+        CheckWizardCleanup(savedPending, webPassword, agentPassword);
         if (File.Exists(CleanupPendingPath) || Directory.Exists(CleanupPendingPath))
         {
             if (cleanComponents && await LoadUndispatchedCleanupRecoveryAsync(ct).ConfigureAwait(false) is { } cleanupPlan)
@@ -310,6 +311,14 @@ public sealed partial class OnboardingEngine
             }
             if (savedPending is null && !forceReinstall) existing = await ProbeExistingSshAsync(webIdentity, webUnavailable ? match?.Identity : null, agentPassword, ct).ConfigureAwait(false);
             if (!webUnavailable) match = existing is null ? await FindMatchingAdbAsync(webIdentity, ct).ConfigureAwait(false) : null;
+        }
+        if (WizardCleanup is { Resume: false } request)
+        {
+            // Do not change the selected hardware or silently substitute USB for
+            // an unverified stock panel after the destructive choice was reviewed.
+            if (request.Usb is { } selected ? match?.Identity != selected :
+                webUnavailable || webIdentity is null || match is not null)
+                throw new InvalidDataException("Устройство или способ подключения изменились. Подключитесь заново.");
         }
         if (existing is not null && savedPending is null)
         {

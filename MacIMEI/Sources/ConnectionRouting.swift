@@ -62,6 +62,7 @@ struct ConnectionChannelStatus: Identifiable, Sendable {
     var state: ConnectionChannelState
     var message: String
     var summary: ConnectionDeviceSummary? = nil
+    var usbIssue: ADBDiscovery.SetupIssue? = nil
     var id: String { mode.rawValue }
 }
 struct ConnectionDiagnosticSection: Sendable {
@@ -73,6 +74,7 @@ struct ConnectionDiagnosticSection: Sendable {
 struct ConnectionProbeFailure: LocalizedError {
     var state: ConnectionChannelState
     var message: String
+    var usbIssue: ADBDiscovery.SetupIssue? = nil
     var errorDescription: String? { message }
 }
 
@@ -133,14 +135,15 @@ final class ConnectionRouter {
     }
     convenience init(engine: ModemEngine, expectedIdentity: Identity? = nil, expectedWebIdentity: WebIdentity? = nil, expectedIMEI: String? = nil,
                      webPassword: String = "", agentPassword: String = "", ssh: RemoteTransport? = nil,
-                     adb: ADBClient? = nil, web: ModemWebClient? = nil, agent: AgentAccessClient? = nil, expectedCID: String? = nil) throws {
+                     adb: ADBClient? = nil, web: ModemWebClient? = nil, agent: AgentAccessClient? = nil, expectedCID: String? = nil,
+                     forSetup: Bool = false) throws {
         var expected = try DiagnosticDeviceExpectation.load(root: engine.root, identity: expectedIdentity, web: expectedWebIdentity, imei: expectedIMEI)
         if let expectedCID { expected.cids.insert(expectedCID) }
         let remote = ssh ?? engine.transport
         let webClient = try web ?? ModemWebClient(host: engine.connection.host)
         let agentClient = try agent ?? AgentAccessClient(host: engine.connection.host)
         let sshProbe: Probe = { expected in try Self.sshSession(engine: engine, remote: remote, expected: expected) }
-        let adbProbe: Probe = { expected in try Self.adbSession(adb ?? DiagnosticTransportSelector.bundledADB(engine), expected: expected) }
+        let adbProbe: Probe = { expected in try Self.adbSession(adb ?? DiagnosticTransportSelector.bundledADB(engine), expected: expected, forSetup: forSetup) }
         self.init(expected: expected, probes: [
             .ssh: sshProbe, .adb: adbProbe,
             .agent: { _ in try Self.agentSession(agentClient, password: agentPassword) },
@@ -292,7 +295,7 @@ final class ConnectionRouter {
             } catch {
                 sessions.removeValue(forKey: channel)
                 let error = Self.failure(error)
-                statuses[channel] = ConnectionChannelStatus(mode: channel, state: error.state, message: error.message)
+                statuses[channel] = ConnectionChannelStatus(mode: channel, state: error.state, message: error.message, usbIssue: error.usbIssue)
                 // Do not send API passwords to a host whose higher-priority
                 // identity or SSH host key was positively rejected.
                 let earlierUsable = priority.prefix { $0 != channel }.contains { statuses[$0]?.state == .available }
@@ -386,8 +389,28 @@ final class ConnectionRouter {
         }
     }
     private static func physicalSerials(_ adb: ADBClient) throws -> [String] { try adb.discovery().readyUSBSerials }
-    private static func adbSession(_ adb: ADBClient, expected: DiagnosticDeviceExpectation) throws -> ReadOnlyChannelSession {
-        let discovery = try adb.discovery(), serials = discovery.readyUSBSerials
+    private static func adbSession(_ adb: ADBClient, expected: DiagnosticDeviceExpectation, forSetup: Bool) throws -> ReadOnlyChannelSession {
+        let discovery: ADBDiscovery
+        do {
+            var inventory = try adb.discovery()
+            if forSetup, inventory.setupIssue == .offline {
+                // Give a single booting USB interface one chance to settle.
+                Thread.sleep(forTimeInterval: 0.8)
+                try Task.checkCancellation()
+                let retry = try adb.discovery()
+                if retry.setupCandidates.count > 1 || retry.setupCandidates.first?.serial == inventory.setupCandidates.first?.serial {
+                    inventory = retry
+                }
+            }
+            discovery = inventory
+        } catch {
+            throw ConnectionProbeFailure(state: .unavailable, message: "Не удалось получить список USB ADB.", usbIssue: .failed)
+        }
+        let serials = discovery.readyUSBSerials
+        if let issue = discovery.setupIssue, forSetup || serials.isEmpty {
+            throw ConnectionProbeFailure(state: issue == .multiple ? .ambiguous : .unavailable,
+                                         message: discovery.explanation, usbIssue: issue)
+        }
         guard !serials.isEmpty else { throw ConnectionProbeFailure(state: .unavailable, message: discovery.explanation + " Проверка не включает ADB автоматически.") }
         guard serials.count == 1 || !expected.cids.isEmpty || !expected.imeis.isEmpty else { throw ConnectionProbeFailure(state: .ambiguous, message: "Подключено несколько USB ADB устройств, ожидаемый модем неизвестен") }
         let command = expected.requiresWeb ? DiagnosticTransportSelector.identityCommand(requireWeb: true) : AccessIdentity.optionalWebCommand

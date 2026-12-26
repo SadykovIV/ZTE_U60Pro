@@ -63,12 +63,13 @@ extension ContentView {
     private var setupConnection: some View {
         Group {
             if model.setupPending {
-                setupNote(L10n.text("Прошлая установка не завершилась. Подключите тот же модем. Программа проверит, что уже выполнено.", "Setup was interrupted. Connect the same modem to check what finished."), warning: true)
+                setupNote(model.cleanSetupPending ? L10n.text("Осталась незавершённая очистка. Подключите тот же модем. Перед продолжением проверьте список и подтвердите очистку.", "Cleanup was interrupted. Connect the same modem. Review the list and confirm cleanup before resuming.") :
+                    L10n.text("Прошлая установка не завершилась. Подключите тот же модем. Программа проверит, что уже выполнено.", "Setup was interrupted. Connect the same modem to check what finished."), warning: true)
             } else if model.connected {
                 Label(L10n.text("Модем подключён по SSH", "Modem connected over SSH"), systemImage: "checkmark.circle.fill")
                 setupNote(L10n.text("Можно добавить компоненты. Доступ и пароль веб-панели сохранятся.", "Add components without replacing access or the dashboard password."))
             } else {
-                setupNote(L10n.text("Подключите компьютер к сети модема и нажмите «Подключиться». Программа сама проверит доступ. Для первой установки нужен USB-кабель с передачей данных.", "Join the modem’s network and click Connect. The app checks access automatically. First setup requires a USB data cable."))
+                setupNote(L10n.text("Для нового модема и после сброса подключите USB-кабель с передачей данных и войдите в основную сеть Wi-Fi модема. Нажмите «Подключиться». На этом шаге программа только проверит доступ.", "For a new or reset modem, connect a USB data cable and join the modem’s main Wi-Fi. Click Connect to check access. This step makes no changes."))
             }
             StudioField(label: "АДРЕС МОДЕМА", placeholder: "192.168.0.1", text: Binding(get: { model.host }, set: { model.editConnectionHost($0) }))
                 .disabled(model.busy || model.terminalActive)
@@ -89,7 +90,17 @@ extension ContentView {
 
     private var setupComponents: some View {
         Group {
-            if model.setup.route == .newModem { setupNote(L10n.text("Программа нашла модем. Для управления нужно настроить доступ. Установка начнётся только после подтверждения.", "Modem found. Set up access to manage it. Installation starts only after you confirm.")) }
+            if model.setup.route == .newModem {
+                Label(model.setupUSBReady ? L10n.text("USB ADB готов", "USB ADB ready") : L10n.text("Найдена панель ZTE", "ZTE panel found"),
+                      systemImage: model.setupUSBReady ? "cable.connector" : "wifi")
+                setupNote(model.setupUSBReady ? L10n.text("Модем найден по USB. ADB готов. Понадобится только новый пароль для веб-панели Manager.", "Modem found over USB. ADB is ready. You only need a new Manager dashboard password.") : L10n.text("Панель ZTE доступна. USB ADB пока не обнаружен. Подключите кабель для передачи данных. На следующем шаге понадобятся пароль панели ZTE и новый пароль для Manager.", "The ZTE panel is available. USB ADB was not detected. Connect a data cable. Next, enter the ZTE admin password and choose a new Manager password."))
+                if !model.setupUSBReady {
+                    Button(L10n.text("Повторить проверку USB", "Check USB again")) { model.recheckSetupUSB() }
+                        .buttonStyle(StudioButtonStyle()).disabled(model.wizardBlock != nil)
+                }
+            } else if model.setup.resumingCleanup {
+                setupNote(L10n.text("Осталась незавершённая очистка. Подключите тот же модем. Перед продолжением проверьте список и подтвердите очистку.", "Cleanup was interrupted. Connect the same modem. Review the list and confirm cleanup before resuming."), warning: true)
+            }
             HStack {
                 Button(L10n.text("Полная установка", "Full installation")) { model.setup.select(Set(SetupPlan.Component.options)) }
                     .buttonStyle(StudioButtonStyle(prominent: model.setup.full))
@@ -142,15 +153,26 @@ extension ContentView {
                 setupNote(model.setup.route == .resume
                     ? L10n.text("Укажите прежние пароли, если их запросил установщик.", "Use the same passwords if requested by the installer.")
                     : model.setupUSBReady ? L10n.text("Модем доступен по USB. Задайте и сохраните пароль для новой веб-панели.", "Modem found over USB. Choose and save a password for the new dashboard.")
-                    : L10n.text("Слева введите пароль штатной панели модема. Справа задайте и сохраните пароль новой веб-панели.", "Enter the original modem admin password on the left. Choose and save a password for the new dashboard on the right."))
-                setupNote(L10n.text("Сохраните резервную копию. Подготовка может восстановить настройки из копии и перезагрузить модем. Не отключайте питание и кабель.", "Back up first. Setup may restore settings from a backup and restart the modem. Keep power and USB connected."), warning: true)
+                    : L10n.text("Пароль модема указан для входа в штатную панель ZTE. Он может отличаться от пароля Wi-Fi. Пароль новой панели придумайте и сохраните.", "Use the ZTE admin password, which may differ from your Wi-Fi password. Choose and save a separate password for the new dashboard."))
+                if model.setup.offersCleanup {
+                    Divider()
+                    Toggle(model.setup.resumingCleanup ? L10n.text("Подтверждаю продолжение очистки компонентов Manager", "Confirm resuming Manager component cleanup") : L10n.text("После сброса очистить прежние компоненты Manager", "Remove previous Manager components after a reset"),
+                           isOn: Binding(get: { model.setup.cleanupConfirmed }, set: { model.setup.confirmCleanup($0) }))
+                        .toggleStyle(.checkbox).disabled(model.busy)
+                    if model.setup.cleanupConfirmed || model.setup.resumingCleanup {
+                        setupNote(L10n.text("Сначала программа сохранит и проверит копию компонентов на компьютере. Старые профили VPN, плитки и настройки этих компонентов будут убраны. Штатные данные ZTE, IMEI и профили SIM/eSIM сохранятся.", "Manager saves and verifies a local component backup first. Previous VPN profiles, display tiles and their settings will be removed. ZTE data, IMEI and SIM/eSIM profiles are kept."), warning: true)
+                    } else {
+                        setupNote(L10n.text("При первой установке оставьте этот пункт выключенным. Обычная установка сохраняет настройки дополнительных компонентов.", "Leave this off for first setup. Normal installation keeps existing add-on settings."))
+                    }
+                }
+                setupNote(L10n.text("Подготовка может перезагрузить модем. Сохраните копию настроек ZTE. Оставьте питание, Wi-Fi и USB подключёнными.", "Setup may restart the modem. Save a copy of your ZTE settings. Keep power, Wi-Fi and USB connected."), warning: true)
             } else {
                 setupNote(L10n.text("Программа проверит компоненты перед установкой. Не отключайте питание и сеть.", "Components will be checked before installation. Keep power and the network connected."))
             }
             if let reason = model.wizardInputError { setupNote(reason, warning: true) }
             HStack {
                 setupBack
-                Button(L10n.text("Установить", "Install"), action: model.startSetup)
+                Button(model.setup.cleanupConfirmed ? L10n.text("Очистить и установить", "Clean and install") : L10n.text("Установить", "Install"), action: model.startSetup)
                     .buttonStyle(StudioButtonStyle(prominent: true)).disabled(model.wizardInputError != nil)
             }
         }
@@ -166,11 +188,12 @@ extension ContentView {
                     else if active && model.setup.failure != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(StudioStyle.warning) }
                     else if active { ProgressView().controlSize(.small) }
                     else { Image(systemName: "circle").foregroundStyle(StudioStyle.secondary) }
-                    Text(item.title)
+                    Text(item == .access && model.setup.cleanupConfirmed ? L10n.text("Доступ, резервная копия и очистка компонентов", "Access, component backup and cleanup") : item.title)
                     Spacer()
                     setupNote(finished ? L10n.text("Готово", "Ready") : active ? (model.setup.running ? L10n.text("Установка", "Installing") : L10n.text("Ошибка", "Failed")) : L10n.text("Не начато", "Pending"))
                 }
             }
+            if model.setup.adbWarning { setupNote(L10n.text("Отключение ADB не подтверждено. Откройте «Дополнительно» и проверьте состояние ADB.", "ADB may still be enabled. Check its status under Advanced."), warning: true) }
             if let reason = model.setup.failure {
                 setupNote(L10n.text(reason), warning: true)
                 setupNote(L10n.text("Готовые компоненты остались на модеме. Вернитесь к подключению и выберите только оставшиеся.", "Completed components remain on the modem. Return to the connection step to select the remaining ones."))

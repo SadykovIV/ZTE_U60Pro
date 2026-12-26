@@ -16,6 +16,14 @@ struct SetupPlan {
     private(set) var completed: [Component] = []
     private(set) var current: Component?
     private(set) var failure: String?
+    var adbWarning = false
+    private(set) var cleanupConfirmed = false
+    private(set) var resumingCleanup = false
+    var offersCleanup: Bool { route == .newModem || resumingCleanup }
+    mutating func confirmCleanup(_ enabled: Bool) {
+        guard step == .review && offersCleanup else { return }
+        cleanupConfirmed = enabled
+    }
     var requiresAccess: Bool { route != .connected }
     var full: Bool { selected.count == Component.options.count }
     var tasks: [Component] { Component.allCases.filter { $0 == .access ? requiresAccess : selected.contains($0) } }
@@ -23,9 +31,10 @@ struct SetupPlan {
     var succeeded: Bool { step == .result && failure == nil && !tasks.isEmpty && completed == tasks }
     var running: Bool { current != nil && failure == nil }
 
-    mutating func begin(_ mode: Route) {
+    mutating func begin(_ mode: Route, resumingCleanup: Bool = false) {
         guard step == .connection else { return }
         route = mode
+        self.resumingCleanup = mode == .resume && resumingCleanup
         if mode != .newModem { selected = [] }
         step = .components
     }
@@ -35,11 +44,11 @@ struct SetupPlan {
     }
     mutating func review() { if canReview { step = .review } }
     mutating func back() {
-        if step == .review { step = .components }
+        if step == .review { cleanupConfirmed = false; step = .components }
         else if !running { self = SetupPlan() }
     }
     mutating func start() {
-        guard step == .review, let first = tasks.first else { return }
+        guard step == .review, !resumingCleanup || cleanupConfirmed, let first = tasks.first else { return }
         step = .result
         current = first
     }

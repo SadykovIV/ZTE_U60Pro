@@ -118,7 +118,8 @@ public sealed record DeviceSnapshot(
     string? ScreenLocalization = null,
     Guid? SessionId = null,
     bool? IsRoot = null,
-    MemorySnapshot? Memory = null);
+    MemorySnapshot? Memory = null,
+    bool CleanSetupPending = false);
 
 public sealed record MemorySnapshot(DateTimeOffset CheckedAt, long? TotalKiB, long? AvailableKiB,
     long? FreeKiB, long? DataTotalKiB, long? DataAvailableKiB);

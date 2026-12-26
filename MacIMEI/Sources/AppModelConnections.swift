@@ -183,6 +183,9 @@ import AppKit
     func invalidateChannelConnection(clearIdentity: Bool = true) {
         guard !busy else { return }
         markConnectionUnavailable("")
+        if setup.step == .review || setup.step == .components {
+            setupHost = nil; setupUSBDevice = nil; setup.confirmCleanup(false)
+        }
         channelStatuses = []; connectionsChecked = false; preparationError = ""; diagnosticADBMessage = ""
         clearDisplayLayout()
         customAgent = nil
@@ -354,7 +357,7 @@ import AppKit
                     if let resolve { return try resolve() }
                     let engine = try ModemEngine(root: root, resources: assets, connection: config) { _, _ in }
                     return try engine.locked {
-                        let router = try ConnectionRouter(engine: engine, expectedIdentity: expected, expectedWebIdentity: expectedWeb, expectedIMEI: expectedIMEI, expectedCID: expectedCID)
+                        let router = try ConnectionRouter(engine: engine, expectedIdentity: expected, expectedWebIdentity: expectedWeb, expectedIMEI: expectedIMEI, expectedCID: expectedCID, forSetup: forSetup)
                         let selection = try forSetup
                             ? router.setupSelection(sshConfigured: (try? config.validate()) != nil, sshResponds: { ConnectionRouter.sshResponds(config) })
                             : router.connect(mode: mode)
@@ -572,11 +575,16 @@ import AppKit
 
     func preparePreferredSSH() { prepareAccess(onFinish: nil) }
 
-    func prepareAccess(onFinish: (@MainActor (Bool) -> Void)?) {
+    func prepareAccess(fromWizard: Bool = false, onFinish: (@MainActor (Bool) -> Void)?) {
         guard canPrepareModem else { onFinish?(false); return }
         preparationError = ""
         let config = connection, root = storage, assets = resources
-        let webSecret = webPassword, agentSecret = agentPassword, suffix = backupSuffix, expected = connectedIdentity
+        let fresh = fromWizard && setup.route == .newModem
+        let cleanup = fromWizard && setup.cleanupConfirmed
+        let resumeCleanup = cleanup && setup.resumingCleanup
+        let usb = fresh ? setupUSBDevice : nil
+        let webSecret = fresh && setupUSBReady ? "" : webPassword
+        let agentSecret = agentPassword, suffix = backupSuffix, expected = usb?.identity ?? connectedIdentity
         let expectedIMEI = connectedIMEI ?? channelSummary?.primaryIMEI
         markConnectionUnavailable("")
         busy = true; progress = 0
@@ -589,6 +597,10 @@ import AppKit
                     let installer = try OnboardingEngine(root: root, resources: assets, connection: config, backupSuffix: suffix, update: { [weak self] message, value in
                         Task { @MainActor [weak self] in self?.append(message, progress: value) }
                     })
+                    if cleanup {
+                        return try installer.cleanSetup(webPassword: webSecret, agentPassword: agentSecret,
+                            resume: resumeCleanup, usbIdentity: usb?.identity, usbBoot: usb?.bootID, expectedIdentity: expected, expectedIMEI: expectedIMEI)
+                    }
                     return try installer.replaceCore(webPassword: webSecret, agentPassword: agentSecret, expectedIdentity: expected, expectedIMEI: expectedIMEI)
                 }.value
                 keyPath = result.connection.keyPath; knownHostsPath = result.connection.knownHostsPath; port = result.connection.port
@@ -598,7 +610,10 @@ import AppKit
                 if let state = result.state { connectedIMEI = state.imeis[0] }
                 prepared = true
                 append(L10n.text("Подготовка завершена. Подключаюсь по SSH…", "Preparation complete. Connecting over SSH…"), progress: 1)
-                if let warning = result.adbWarning { preparationError = warning; append(warning) }
+                if let warning = result.adbWarning {
+                    if fromWizard { setup.adbWarning = true }
+                    preparationError = warning; append(warning)
+                }
             } catch {
                 if let saved = try? readJSON(Connection.self, storage.appendingPathComponent("connection.json")), saved.host == config.host {
                     keyPath = saved.keyPath; knownHostsPath = saved.knownHostsPath; port = saved.port

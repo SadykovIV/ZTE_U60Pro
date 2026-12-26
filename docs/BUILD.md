@@ -1,4 +1,4 @@
-# Сборка ZTE U60Pro Manager 1.35.1
+# Сборка ZTE U60Pro Manager 1.36
 
 
 Сборка не использует приватный рабочий проект, бэкапы или подключённый модем.
@@ -36,7 +36,7 @@ SSClash в нём нет. Лицензии входят в комплект, с�
 `build.py` последовательно собирает runtime eSIM (lpac/bridge), расширение экрана, VPN-контроллер, агент eSIM,
 веб-панель, C-помощники и `zte-timeout`, обновляет зависимые SHA-256 и собирает `.app`/ZIP. Три помощника IMEI компилируются из текущих C-исходников до синхронизации Windows. Команда `python3 MacIMEI/DeviceHelpers/build.py --check` сверяет исходники, общий заголовок и файлы ELF с манифестом сборки. Оба клиента упаковывают помощники с одним набором SHA-256.
 Пути домашнего каталога в Rust и Swift переназначаются перед компиляцией.
-Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.35.1-arm64.zip` и `build-manifest.json`.
+Результат: `MacIMEI/dist/ZTE-U60Pro-Manager-1.36-arm64.zip` и `build-manifest.json`.
 Rust-рецепт использует offline-сборку после `cargo fetch --locked`; для первой сборки нужен доступ к закреплённым crates. Сборка подписывается ad-hoc; сертификат разработчика и нотарификация не требуются.
 
 Проверка ABI расширения на исходном UI необязательна для повторной сборки:
@@ -53,7 +53,7 @@ Rust-рецепт использует offline-сборку после `cargo fe
 .\Windows_x64\build.cmd
 ```
 
-Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.35.1-Windows-x64-portable.zip`.
+Результат — `Windows_x64/dist/ZTE-U60Pro-Manager-1.36-Windows-x64-portable.zip`.
 Готовому приложению SDK, Python и отдельно установленная .NET не нужны.
 Не удаляйте `Resources` рядом с EXE. Для USB ADB может понадобиться драйвер ZTE.
 EXE не подписан сертификатом. Версии NuGet закреплены lock-файлами.
@@ -66,7 +66,7 @@ Windows ADB/OpenSSH загружаются из закреплённого ар�
 Синхронизация обновляет хэши C# и ресурсов, не использует частный проект.
 
 На Mac для кросс-сборки выполните `pwsh -File Windows_x64/build.ps1`.
-Пакет 1.35.1 собрали на Mac, затем запустили из ZIP в Windows 11 ARM с эмуляцией x64. В Windows также прошли 507 проверок Avalonia с имитацией ответов модема.
+Пакет 1.36 собрали на Mac, затем запустили из ZIP в Windows 11 ARM с эмуляцией x64. Первый запуск был медленным. При повторном запуске окно ответило на три последовательные проверки и штатно закрылось. В Windows также прошли 534 проверки Avalonia с имитацией ответов модема.
 
 ## Только агент / панель
 
@@ -127,10 +127,10 @@ python3 tools/audit_public.py
 Соберите обе версии из одного чистого коммита, проверьте манифесты и добавьте инструкцию в комплект выпуска.
 
 ```sh
-python3 tools/package_release.py --apps-and-agent --output-dir release/1.35.1 --previous-release v1.33 --build-source-commit "$(git rev-parse HEAD)"
-cp docs/setup/Setup-1.35.1-ru.pdf release/1.35.1/
-(cd release/1.35.1 && shasum -a 256 ZTE-* Setup-*.pdf > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-python3 tools/audit_public.py --artifacts --artifact-dir release/1.35.1
+python3 tools/package_release.py --apps-and-agent --output-dir release/1.36 --previous-release v1.35.1 --build-source-commit "$(git rev-parse HEAD)"
+cp docs/setup/Setup-1.36-ru.pdf release/1.36/
+(cd release/1.36 && shasum -a 256 ZTE-* Setup-*.pdf > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+python3 tools/audit_public.py --artifacts --artifact-dir release/1.36
 ```
 
 В пустой каталог записываются два ZIP программы и архив агента. Упаковщик проверяет хэши исходников, ресурсов и обеих сборок. Сохраните идентификатор коммита, из которого собраны архивы. Закреплённые сборочные зависимости и исходники сторонних библиотек остаются доступны в [выпуске 1.29](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.29).

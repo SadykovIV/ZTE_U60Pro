@@ -38,6 +38,8 @@ import AppKit
     @Published var setupPending = false
     @Published var setup = SetupPlan()
     var setupHost: String?
+    var setupUSBDevice: ConnectionDeviceSummary?
+    @Published var cleanSetupPending = false
     weak var setupSession: ReadOnlyChannelSession?
     @Published var componentCleanupPending = false
     @Published var coreReplacementPending = false
@@ -563,6 +565,7 @@ import AppKit
         adbTogglePending = FileManager.default.fileExists(atPath: storage.appendingPathComponent("adb-toggle-pending.json").path)
         diagnosticADBPending = FileManager.default.fileExists(atPath: storage.appendingPathComponent("adb-access-pending.json").path)
         componentCleanupPending = ComponentCleanup.hasPending(root: storage)
+        cleanSetupPending = OnboardingEngine.hasCleanupIntent(root: storage)
         coreReplacementPending = FileManager.default.fileExists(atPath: storage.appendingPathComponent("core-replacement-pending.json").path)
         componentCleanupCanCancel = ComponentCleanup.canCancel(root: storage)
         setupPending = FileManager.default.fileExists(atPath: storage.appendingPathComponent("setup-pending.json").path) || FileManager.default.fileExists(atPath: storage.appendingPathComponent("core-replacement-pending.json").path) || componentCleanupPending

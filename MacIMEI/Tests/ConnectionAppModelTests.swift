@@ -93,6 +93,57 @@ private func snapshot() -> ConnectionOverviewSnapshot {
             return try ConnectionRouter(probes: [.ssh: probe(.ssh, ssh), .adb: probe(.adb, usb), .web: probe(.web, web)])
                 .setupSelection(sshConfigured: configured, sshResponds: { listening })
         }
+        try test("A blocked USB interface never hands setup to the stock panel") {
+            for (record, issue) in [("offline", ADBDiscovery.SetupIssue.offline), ("unauthorized", .authorization),
+                                    ("no permissions", .permissions), ("recovery", .unverified), ("sideload", .unverified)] {
+                let found = try ADBDiscovery.parse(Data("serial \(record) usb:1-1\n".utf8))
+                try check(found.setupIssue == issue, "Wrong USB reason")
+                var response = try detected(.unavailable, web: .authenticationRequired)
+                let index = response.statuses.firstIndex { $0.mode == .adb }!
+                response.statuses[index].usbIssue = issue
+                let m = try model()
+                m.acceptSetupSelection(response)
+                try check(m.setup.step == .connection && !m.connectionReason.isEmpty && m.operationTask == nil, "Blocked device entered setup")
+            }
+            let mixed = try ADBDiscovery.parse(Data("one device usb:1-2\ntwo offline usb:1-3\n".utf8))
+            try check(mixed.setupIssue == .multiple, "Offline second USB target was ignored")
+            let remote = try ADBDiscovery.parse(Data("emulator-5554 device\n192.0.2.1:5555 device\n".utf8))
+            try check(remote.setupIssue == nil && remote.readyUSBSerials.isEmpty, "Unrelated emulators interfered with USB")
+        }
+        try await testAsync("A second USB check keeps selected components but does not grant cleanup") {
+            let m = try model()
+            m.acceptSetupSelection(try detected(.unavailable, web: .authenticationRequired))
+            m.setup.select([.vpn])
+            let ready = try detected(.unavailable, usb: .available)
+            m.recheckSetupUSB { ready }
+            await m.operationTask?.value
+            try check(m.setupUSBReady && m.setup.selected == [.vpn] && m.setup.step == .components &&
+                      !m.setup.cleanupConfirmed && m.setupUSBDevice?.identity == identity, "USB retry lost the current plan")
+            let skipped = ConnectionChannelStatus(mode: .adb, state: .notChecked, message: "skipped")
+            try check(skipped.setupUSBBlock == nil, "An unchecked USB port masked the SSH error")
+        }
+        try test("Clean setup needs separate review and forgets consent on Back and connection changes") {
+            let m = try model()
+            m.acceptSetupSelection(try detected(.unavailable, usb: .available))
+            m.setup.confirmCleanup(true)
+            try check(!m.setup.cleanupConfirmed && m.setup.full, "Full selection implicitly authorized cleanup")
+            m.setup.review(); m.agentPassword = "synthetic"; m.setup.confirmCleanup(true)
+            try check(m.setup.cleanupConfirmed && m.wizardInputError == nil && m.setupUSBDevice?.identity == identity, "Missing USB proof")
+            m.leaveSetup(); m.setup.review()
+            try check(!m.setup.cleanupConfirmed, "Cleanup survived back navigation")
+            m.setup.confirmCleanup(true); m.editConnectionHost("192.0.2.5"); m.startSetup()
+            try check(m.wizardInputError != nil && !m.setup.cleanupConfirmed && m.operationTask == nil, "Changed target was accepted")
+        }
+        try test("A previous cleanup requires explicit confirmation, ordinary SSH add-ons never clean") {
+            var plan = SetupPlan()
+            plan.begin(.resume, resumingCleanup: true); plan.review(); plan.start()
+            try check(!plan.running && plan.step == .review, "Silent cleanup resume")
+            plan.confirmCleanup(true); plan.start(); plan.confirmCleanup(false)
+            try check(plan.running && plan.cleanupConfirmed, "Running cleanup lost its intent")
+            var additional = SetupPlan()
+            additional.begin(.connected); additional.select([.vpn]); additional.review(); additional.confirmCleanup(true)
+            try check(!additional.offersCleanup && !additional.cleanupConfirmed, "An add-on could request cleanup")
+        }
         try test("Single Connect opens a verified SSH session and skips installation") {
             let m = try model()
             m.acceptSetupSelection(try detected(.available, usb: .ambiguous))

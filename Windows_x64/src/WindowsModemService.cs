@@ -18,6 +18,9 @@ public sealed partial class WindowsModemService : IModemService
     private readonly DiagnosticPrivacy _diagnosticPrivacy = new();
     private bool _diagnosticJournalWriteFailed;
     private IReadOnlyDictionary<string,string>? _operationValues;
+    // Keep hardware evidence local. Only a single-use ticket reaches the wizard.
+    private sealed record SetupCheck(string Host, Guid Ticket, Core.DeviceIdentity? Usb);
+    private SetupCheck? _setupCheck;
     private readonly AdbTransport _adb = new();
     private readonly Func<Research.IResearchTransportFactory>? _researchFactory;
     private SshTransport? _ssh;
@@ -86,7 +89,7 @@ public sealed partial class WindowsModemService : IModemService
             "operation", operation.ToString(), outcome, duration));
     }
     public ConnectionSettingsSnapshot GetConnectionSettings() => new(_host, _port, "root", _keyPath, _knownHostsPath);
-    public Task<DeviceSnapshot> GetDeviceSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(_snapshot with { AdbActivationPending = File.Exists(Path.Combine(_storage, "adb-access-pending.json")) || File.Exists(Path.Combine(_storage, AdbToggleTransaction.PendingName)), PreparationPending = File.Exists(Path.Combine(_storage, "setup-pending.json")) || File.Exists(Path.Combine(_storage, OnboardingEngine.ReplacementPendingName)) || File.Exists(Path.Combine(_storage, OnboardingEngine.CleanupPendingName)), ComponentCleanupPending = OnboardingEngine.HasComponentCleanupPending(_storage) });
+    public Task<DeviceSnapshot> GetDeviceSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(_snapshot with { AdbActivationPending = File.Exists(Path.Combine(_storage, "adb-access-pending.json")) || File.Exists(Path.Combine(_storage, AdbToggleTransaction.PendingName)), PreparationPending = File.Exists(Path.Combine(_storage, "setup-pending.json")) || File.Exists(Path.Combine(_storage, OnboardingEngine.ReplacementPendingName)) || File.Exists(Path.Combine(_storage, OnboardingEngine.CleanupPendingName)), ComponentCleanupPending = OnboardingEngine.HasComponentCleanupPending(_storage), CleanSetupPending = OnboardingEngine.HasCleanupIntent(_storage) });
     public Task<IReadOnlyList<LogEntry>> GetLogsAsync(CancellationToken cancellationToken = default)
     {
         lock (_logs) return Task.FromResult<IReadOnlyList<LogEntry>>(_logs.ToArray());
@@ -216,6 +219,7 @@ public sealed partial class WindowsModemService : IModemService
             _diagnosticPrivacy.RememberParameters(request.Parameters);
             TraceDiagnosticOperation(request.Operation, "started");
             _operationValues = null;
+            if (request.Operation != ModemOperation.PrepareSsh) _setupCheck = null;
             var p = request.Parameters;
             if (!CanRunWithoutConnection(request.Operation))
             {
@@ -468,19 +472,46 @@ public sealed partial class WindowsModemService : IModemService
             }
             ct.ThrowIfCancellationRequested();
             DisconnectSsh("Нет подключения");
-            var multiple = false;
+            AdbUsbInventory inventory;
             try
             {
-                var devices = (await _adb.InspectUsbAsync(ct)).ReadyDevices;
-                multiple = devices.Count > 1;
-                if (devices.Count == 1)
+                inventory = await _adb.InspectUsbAsync(ct);
+                if (inventory.SetupProblem == AdbUsbInventory.SetupIssue.Offline)
                 {
-                    await new OnboardingEngine(host, _storage, _resources, _adb).ReadAdbIdentityAsync(devices[0].Serial, null, ct);
-                    adbReady = true;
+                    await Task.Delay(TimeSpan.FromMilliseconds(800), ct);
+                    var retry = await _adb.InspectUsbAsync(ct);
+                    if (retry.ObservedDevices.Count > 1 || retry.ObservedDevices.FirstOrDefault()?.Serial == inventory.ObservedDevices[0].Serial)
+                        inventory = retry;
                 }
             }
-            catch (Exception e) when (e is not OperationCanceledException) { /* The stock Web service can still respond. */ }
-            if (multiple) throw new InvalidOperationException(Localization.IsEnglish ? "Multiple USB devices detected. Leave only the intended modem connected and try again." : "Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку.");
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw new InvalidOperationException((Localization.IsEnglish ? "The USB ADB check failed. Check the cable and application files, then click Connect." : "Не удалось проверить USB ADB. Проверьте кабель и комплектность приложения, затем нажмите «Подключиться»."), e);
+            }
+            if (inventory.SetupProblem is { } problem)
+                throw new InvalidOperationException(problem switch
+                {
+                    AdbUsbInventory.SetupIssue.Offline => (Localization.IsEnglish ? "The modem is visible over USB but ADB is offline. Wait for startup, reconnect the cable and click Connect." : "Модем виден по USB, но ADB не отвечает. Дождитесь загрузки модема, переподключите кабель и нажмите «Подключиться»."),
+                    AdbUsbInventory.SetupIssue.Authorization => (Localization.IsEnglish ? "This computer is not authorized for ADB. If the modem displays a prompt, approve it and click Connect." : "Компьютер не авторизован для ADB. Если модем показывает запрос, подтвердите его и нажмите «Подключиться»."),
+                    AdbUsbInventory.SetupIssue.Permissions => (Localization.IsEnglish ? "No USB access. Check device permissions and try again." : "Нет доступа к USB. Проверьте разрешение на подключение устройства и повторите попытку."),
+                    AdbUsbInventory.SetupIssue.Multiple => (Localization.IsEnglish ? "Multiple USB devices detected. Leave only the intended modem connected and try again." : "Обнаружено несколько USB-устройств. Оставьте подключённым только нужный модем и повторите попытку."),
+                    _ => (Localization.IsEnglish ? "A USB device was found, but ADB could not verify the modem and access rights. Connect only the intended modem and retry." : "USB-устройство найдено, но ADB не подтвердил модем и права доступа. Подключите только нужный модем и повторите проверку.")
+                });
+
+            Core.DeviceIdentity? usbProof = null;
+            if (inventory.ReadyDevices.Count == 1)
+            {
+                try
+                {
+                    usbProof = await new OnboardingEngine(host, _storage, _resources, _adb)
+                        .ReadAdbIdentityAsync(inventory.ReadyDevices[0].Serial, null, ct);
+                    adbReady = true;
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    throw new InvalidOperationException((Localization.IsEnglish ? "A USB device was found, but ADB could not verify the modem and access rights. Connect only the intended modem and retry." : "USB-устройство найдено, но ADB не подтвердил модем и права доступа. Подключите только нужный модем и повторите проверку."), e);
+                }
+            }
             if (!adbReady)
             {
                 using var web = new ModemWebClient(host);
@@ -493,7 +524,10 @@ public sealed partial class WindowsModemService : IModemService
                 }
             }
             ct.ThrowIfCancellationRequested();
-            _operationValues = new Dictionary<string, string> { ["setup_channel"] = adbReady ? "adb" : "web" };
+            _setupCheck = new(host, Guid.NewGuid(), usbProof);
+            _operationValues = new Dictionary<string, string> {
+                ["setup_channel"] = adbReady ? "adb" : "web", ["setup_check"] = _setupCheck.Ticket.ToString("D")
+            };
             return Localization.IsEnglish ? "Modem found." : "Модем найден.";
         }
         if (sshOpen)

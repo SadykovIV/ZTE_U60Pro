@@ -1,28 +1,30 @@
 # ZTE U60Pro Manager
 
-**English** · [Русский](README.ru.md) &nbsp; · &nbsp; [Downloads](#downloads) · [Compatibility](#supported-zte-u60-pro--mu5250-firmware) · [Quick start](#quick-start) · [Screenshots](#screenshots)
+**English** · [Русский](README.ru.md) &nbsp; · &nbsp; [Downloads](#downloads) · [Compatibility](#supported-zte-u60-pro--mu5250-firmware) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Acknowledgements](#acknowledgements)
 
 Manage your **ZTE U60 Pro (MU5250)** from macOS, Windows or a browser. Check your firmware, set up a separate network with VPN, configure IPv4 TTL, view eSIM profiles and back up your modem.
 
-**[Stable 1.35.1](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.35.1)** · [Build from source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
+**[Stable 1.36](https://github.com/SadykovIV/ZTE_U60Pro/releases/tag/v1.36)** · [Build from source](docs/BUILD.md) · [Changes](CHANGELOG.md) · [All releases](https://github.com/SadykovIV/ZTE_U60Pro/releases)
 
-**Setup wizard in 1.35.1** · Click **Connect**. If SSH is ready, you can manage the modem immediately. On first setup, choose a full or custom installation and review the list before clicking **Install**.
+**Setup wizard 1.36** · Click **Connect**. Manager checks SSH, USB ADB and the ZTE panel. If you connect the cable later, click **Check USB again** on the components page.
 
-[Setup guide with screenshots](docs/SETUP.md) · [Illustrated PDF in Russian](docs/setup/Setup-1.35.1-ru.pdf)
+**After a reset**, old components may still be on the modem. To start over, enable cleanup on the review page and click **Clean and install**. Manager saves and verifies a local component backup first. Leave cleanup off for a new modem.
 
-![Connect in ZTE U60Pro Manager 1.35.1 on macOS](docs/images/1.35.1/macos-setup-start-en.png)
+[Setup guide with screenshots](docs/SETUP.md) · [Illustrated PDF in Russian](docs/setup/Setup-1.36-ru.pdf)
+
+![Connect in ZTE U60Pro Manager 1.36 on macOS](docs/images/1.36/macos-setup-start-en.png)
 
 ## Downloads
 
 Choose the ZIP for your computer. It includes the wizard, agent, dashboard and VPN components. The separate agent archive is for manual updates.
 
-| Platform | Stable 1.35.1 |
+| Platform | Stable 1.36 |
 | --- | --- |
-| macOS 13+ · Apple Silicon | [ZIP · build 87](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-macOS-arm64.zip) |
-| Windows x64 · portable | [ZIP · 1.35.1.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-U60Pro-Manager-1.35.1-Windows-x64-portable.zip) |
-| Agent and dashboard · Linux ARM64 | [2.14.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/ZTE-Agent-2.14.0-aarch64-linux-musl.tar.gz) |
-| Setup guide | [PDF in Russian](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/Setup-1.35.1-ru.pdf) |
-| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.35.1/SHA256SUMS) |
+| macOS 13+ · Apple Silicon | [ZIP · build 88](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-U60Pro-Manager-1.36-macOS-arm64.zip) |
+| Windows x64 · portable | [ZIP · 1.36.0.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-U60Pro-Manager-1.36-Windows-x64-portable.zip) |
+| Agent and dashboard · Linux ARM64 | [2.14.0](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/ZTE-Agent-2.14.0-aarch64-linux-musl.tar.gz) |
+| Setup guide | [PDF in Russian](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/Setup-1.36-ru.pdf) |
+| SHA-256 | [SHA256SUMS](https://github.com/SadykovIV/ZTE_U60Pro/releases/download/v1.36/SHA256SUMS) |
 
 Verify the SHA-256 checksum first. The macOS app is ad hoc signed without Apple notarization. The unsigned Windows package includes .NET 10. USB ADB on Windows may require a driver.
 
@@ -69,7 +71,7 @@ The desktop checks 17 features on macOS and 16 on Windows. The extra macOS check
 - **VPN and USB.** VPN needs the guest Wi-Fi interfaces. Disable Mesh and conflicting proxies. VPN and TTL require software packet processing. Presets use Mihomo. IKEv2 routes private networks and DNS through the VPN. Public IPv4 uses LTE.
 - **Backups.** Modem changes can cause data loss or damage. Windows supports eMMC image creation and verification. Restoring an image requires macOS and a separate recovery environment, which is not included. Live snapshots are non-atomic and exclude RPMB and OTP.
 
-**Verification** · [B31 modem and Windows 11](docs/RELEASE-1.35.1.md) · [VPN and USB networking](docs/RELEASE-1.34.md). Check diagnostic archives for personal data before sharing.
+**Verification** · [Setup 1.36](docs/RELEASE-1.36.md) · [B31 modem and Windows 11](docs/RELEASE-1.35.1.md) · [VPN and USB networking](docs/RELEASE-1.34.md). Check diagnostic archives for personal data before sharing.
 
 ## Screenshots
 
@@ -98,8 +100,26 @@ Manager 1.32.1 and Agent 2.13.0-preview.2 with synthetic data. Click any image f
 
 Project code uses the [MIT license](LICENSE). Dependencies have their own terms, including GPLv3 for Mihomo, AGPLv3 for lpac and LGPLv2.1 for libeuicc. [License scope](LICENSE-SCOPE.md) · [Third-party notices](THIRD_PARTY_NOTICES.md).
 
+## Acknowledgements
+
+Thank you to **Jesther Silvestre** for [open-u60-pro](https://github.com/jesther-ai/open-u60-pro) and the original MU5250 research, **David Klasens** for [MU5250-OpenUI](https://github.com/dklasens/MU5250-OpenUI), the basis for the agent and dashboard, and **MlgmXyysd** for [openadb_MU5250](https://github.com/MlgmXyysd/openadb_MU5250) as an ADB reference. Manager implements its own USB checks. No openadb_MU5250 code or binaries are included.
+
+We also thank the maintainers of the components and tools behind Manager.
+
+| Area | Projects |
+| --- | --- |
+| Device access | [Android Debug Bridge](https://developer.android.com/tools/adb), [OpenSSH](https://www.openssh.com/), [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH), [Dropbear](https://github.com/mkj/dropbear), [LibTomCrypt](https://github.com/libtom/libtomcrypt), [LibTomMath](https://github.com/libtom/libtommath), [OpenDoas](https://github.com/Duncaen/OpenDoas) |
+| VPN and eSIM | [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo), [lpac and libeuicc](https://github.com/estkme-group/lpac), [jsQR](https://github.com/cozmo/jsQR), [ZXing.Net](https://github.com/micjahn/ZXing.Net) |
+| Modem services | [OpenWrt](https://openwrt.org/) · uhttpd, netifd, UCI, ubus, opkg, uclient, usign, libubox, ca-bundle · [BusyBox](https://busybox.net/), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [musl](https://musl.libc.org/), [GCC](https://gcc.gnu.org/), [ncurses](https://invisible-island.net/ncurses/) |
+| Diagnostics | [htop](https://github.com/htop-dev/htop), [mtr](https://github.com/traviscross/mtr), [iPerf3](https://github.com/esnet/iperf), [tcpdump and libpcap](https://www.tcpdump.org/), [xterm.js and addon-fit](https://github.com/xtermjs/xterm.js) |
+| Desktop apps | [Swift](https://www.swift.org/), [.NET](https://github.com/dotnet/runtime), [Avalonia](https://github.com/AvaloniaUI/Avalonia), [SSH.NET](https://github.com/sshnet/SSH.NET), [SkiaSharp](https://github.com/mono/SkiaSharp), [HarfBuzz](https://github.com/harfbuzz/harfbuzz), [Bouncy Castle](https://github.com/bcgit/bc-csharp) |
+| Agent and dashboard | [Rust](https://www.rust-lang.org/), [React, React DOM, Scheduler](https://github.com/facebook/react), [TypeScript](https://github.com/microsoft/TypeScript), [Vite](https://vite.dev/), [Tailwind CSS](https://tailwindcss.com/), [Roboto](https://github.com/googlefonts/roboto) |
+| Build and guides | [Python](https://www.python.org/), [PowerShell](https://github.com/PowerShell/PowerShell), [Node.js](https://nodejs.org/), [ReportLab](https://www.reportlab.com/), [pypdf](https://github.com/py-pdf/pypdf), [Onest](https://fonts.google.com/specimen/Onest), [Poppler](https://poppler.freedesktop.org/) |
+
+[All locked Cargo, npm and NuGet packages](docs/PACKAGES.md) · [Rust licenses](licenses/Rust-dependencies.txt) · [eSIM sources](third_party/ESIM-SOURCES.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
 <details>
-<summary>Sources and acknowledgments</summary>
+<summary>ZTE projects, version references and additional sources</summary>
 
 Development draws on the following ZTE projects and materials. Linking to a
 source does not imply that its authors endorse this build.
